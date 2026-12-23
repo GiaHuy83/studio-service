@@ -257,12 +257,40 @@ export function App() {
                 snippets={snippets}
                 onCreateToken={async (name) => {
                   const res = await api.createMcpToken(projectId, name);
-                  await loadStudio();
+                  // Update token list immediately without waiting for full studio reload
+                  setStudio((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          mcp_tokens: [
+                            {
+                              id: res.id,
+                              name: res.name,
+                              token_prefix: res.token_prefix,
+                              scopes: ['read', 'write', 'seed'],
+                              last_used_at: null,
+                              revoked_at: null,
+                              created_at: new Date().toISOString(),
+                            },
+                            ...prev.mcp_tokens,
+                          ],
+                        }
+                      : prev,
+                  );
                   return res;
                 }}
                 onRevokeToken={async (id) => {
                   await api.revokeMcpToken(projectId, id);
-                  await loadStudio();
+                  setStudio((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          mcp_tokens: prev.mcp_tokens.map((tk) =>
+                            tk.id === id ? { ...tk, revoked_at: new Date().toISOString() } : tk,
+                          ),
+                        }
+                      : prev,
+                  );
                 }}
               />
             )}
