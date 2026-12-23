@@ -391,7 +391,8 @@ export class HttpApiGatewayClient implements ApiGatewayClient {
             callback_url: req.callbackUrl,
           }),
         },
-        false,
+        true,
+        Math.max(this.timeoutMs, 20_000),
       );
       if (!res.ok) {
         const body = await res.text();
