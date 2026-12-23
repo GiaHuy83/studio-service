@@ -383,7 +383,7 @@ export class HttpApiGatewayClient implements ApiGatewayClient {
           body: JSON.stringify({
             provider: this.env.PLATFORM_PAYMENT_PROVIDER,
             merchant_order_id: req.orderId,
-            amount: req.amount,
+            amount: Number(req.amount),
             currency: req.currency,
             description: req.description,
             return_url: req.returnUrl,

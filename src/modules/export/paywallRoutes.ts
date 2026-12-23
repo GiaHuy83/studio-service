@@ -92,7 +92,7 @@ export function createPaywallRouter(deps: PaywallRouterDeps): Hono<StudioAuthEnv
       checkout = await gatewayClient.platformPayment.createCheckout({
         orderId: order.id,
         idempotencyKey: idemKey,
-        amount: order.amount,
+        amount: Number(order.amount),
         currency: order.currency,
         description: `Unlock Studio Export (${projectId.slice(0, 8)})`,
         returnUrl: `${env.PUBLIC_STUDIO_URL}/projects/${projectId}?checkout=success`,
