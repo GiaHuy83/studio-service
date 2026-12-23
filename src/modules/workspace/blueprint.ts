@@ -222,31 +222,120 @@ export function blueprintToEnabledModules(bp: ModuleBlueprint): ModuleManifestSu
   return out;
 }
 
+export interface DesignSystemContract {
+  style: string;
+  palette: {
+    background: string;
+    surface: string;
+    ink: string;
+    muted_ink: string;
+    accent: string;
+    border: string;
+  };
+  typography: {
+    font_family: string;
+    heading_weight: number;
+    border_radius: string;
+  };
+  strict_ui_copy_rules: {
+    no_technical_jargon: boolean;
+    forbidden_ui_words: string[];
+    guidance: string;
+  };
+}
+
+export const DEFAULT_DESIGN_SYSTEM: DesignSystemContract = {
+  style: 'Clean Industry Minimalist (High-Contrast Editorial)',
+  palette: {
+    background: '#FFFFFF',
+    surface: '#FAFAFA',
+    ink: '#0A0A0B',
+    muted_ink: '#525252',
+    accent: '#E10613',
+    border: '#E5E5E5',
+  },
+  typography: {
+    font_family: 'Inter, system-ui, -apple-system, sans-serif',
+    heading_weight: 800,
+    border_radius: '0px',
+  },
+  strict_ui_copy_rules: {
+    no_technical_jargon: true,
+    forbidden_ui_words: [
+      'MCP',
+      'API',
+      'OIDC',
+      'PKCE',
+      'JWT',
+      'JSONB',
+      'CRUD',
+      'POST',
+      'GET',
+      'PATCH',
+      'Webhook',
+      'Sandbox',
+      'Endpoint',
+      'PayOS',
+      'Resend',
+      'SMTP',
+      'Cloudflare R2',
+      'Supabase',
+      'Meilisearch',
+      'OSRM',
+      'RAG',
+      'Vector',
+    ],
+    guidance:
+      'NEVER display technical terms, backend provider names, HTTP verbs, or developer jargon anywhere in visible UI labels, headings, badges, or buttons. Use universal, friendly end-user copy (e.g. "Sign In", "Pay Now", "Send Email", "Upload Files", "AI Assistant", "Search", "Delivery Fee") so the app looks like a real consumer/SaaS product.',
+  },
+};
+
 /** Generates structured instructions for AI Coding Agents & Export SETUP_CHECKLIST. */
 export function buildAssemblyGuide(bp: ModuleBlueprint): {
+  design_system: DesignSystemContract;
+  required_pages: Array<{ page: string; purpose: string }>;
   agent_steps: string[];
   admin_consoles_after_export: Array<{ module: string; local_url: string; purpose: string }>;
 } {
+  const requiredPages: Array<{ page: string; purpose: string }> = [
+    {
+      page: 'Home / Landing Page',
+      purpose:
+        'Clean, modern hero section introducing the product with a clear value proposition, key highlights, and primary CTA buttons to explore the app or sign in.',
+    },
+  ];
+
   const steps: string[] = [
-    'Before generating UI, review `module_blueprint`. If the user wants different login methods or modules, ask them and call `configure_project_modules` first.',
+    'FOLLOW DESIGN SYSTEM STRICTLY: Use the exact colors in `design_system.palette` (#FFFFFF background, #FAFAFA surface, #0A0A0B text, #E10613 primary accent, #E5E5E5 borders) and keep the layout spacious, clean, and industry-standard.',
+    'ZERO TECHNICAL JARGON ON UI: Never show words like MCP, API, CRUD, POST, PATCH, Sandbox, OIDC, Webhook, PayOS, R2, OSRM, RAG, or database names on buttons, badges, or headings. Write natural end-user copy.',
+    'STRUCTURE AS A COMPLETE MULTI-VIEW PRODUCT: Always build a Home/Landing view, a Login modal/page, and dedicated interactive views so the user can test every enabled feature live.',
+    'If the user wants different login methods or modules, ask them first and call `configure_project_modules`.',
   ];
   const consoles: Array<{ module: string; local_url: string; purpose: string }> = [];
 
   if (bp.auth.enabled) {
+    requiredPages.push({
+      page: 'Sign In / Account Modal or Page',
+      purpose: `Render ONLY the user's selected login options [${bp.auth.login_methods.join(', ')}] with clean brand icons (Google, GitHub, Facebook) and/or Email & Password form.`,
+    });
     steps.push(
-      `AUTH MODULE ENABLED: Generate a dedicated Login/Sign-Up screen containing ONLY the selected login buttons: [${bp.auth.login_methods.join(', ')}]. Wire OAuth buttons to \`\${VITE_API_GATEWAY_URL}/api/auth/auth?connector_id=<provider>\` and Email/Password form to \`POST \${VITE_API_GATEWAY_URL}/api/auth/token\`.`,
+      `AUTH ENABLED: Build a clean Sign In screen containing ONLY [${bp.auth.login_methods.join(', ')}]. Wire OAuth buttons to \`\${VITE_API_GATEWAY_URL}/api/auth/auth?connector_id=<provider>\` and Email/Password to \`POST \${VITE_API_GATEWAY_URL}/api/auth/token\`.`,
     );
     if (bp.auth.include_admin_console) {
       consoles.push({
-        module: 'Auth Service (Aegis Auth)',
+        module: 'Auth Service',
         local_url: 'http://localhost:8080/api/auth/console',
         purpose: `Configure OAuth Client ID & Secret for [${bp.auth.login_methods.join(', ')}] and manage users/clients.`,
       });
     }
   }
   if (bp.payment.enabled) {
+    requiredPages.push({
+      page: 'Catalog / Checkout & Orders',
+      purpose: 'Interactive product/service cards with a Checkout modal (QR payment + order confirmation) and an Orders history view.',
+    });
     steps.push(
-      `PAYMENT MODULE ENABLED: Generate a Checkout flow supporting [${bp.payment.providers.join(', ')}] calling \`POST \${VITE_API_GATEWAY_URL}/api/payments/api/v1/payments\` with an \`Idempotency-Key\` header.`,
+      `PAYMENT ENABLED: Build a Checkout modal supporting [${bp.payment.providers.join(', ')}] calling \`POST \${VITE_API_GATEWAY_URL}/api/payments/api/v1/payments\` with an \`Idempotency-Key\` header. Label providers cleanly (e.g. "Bank QR", "Card", "E-Wallet").`,
     );
     if (bp.payment.include_admin_portal) {
       consoles.push({
@@ -257,37 +346,63 @@ export function buildAssemblyGuide(bp: ModuleBlueprint): {
     }
   }
   if (bp.notification.enabled) {
+    requiredPages.push({
+      page: 'Messages & Email Demo',
+      purpose: `Interactive form where users can enter a recipient email/channel (${bp.notification.channels.join(', ')}), subject, and message, click "Send", and see a live delivery log + notification bell.`,
+    });
     steps.push(
-      `NOTIFICATION MODULE ENABLED: Wire transactional alerts (${bp.notification.channels.join(', ')}) to \`POST \${VITE_API_GATEWAY_URL}/api/notifications/api/v1/notifications\`.`,
+      `NOTIFICATION ENABLED: Include BOTH a Notification Bell and an interactive "Send Email / Message" demo view (${bp.notification.channels.join(', ')}) wired to \`POST \${VITE_API_GATEWAY_URL}/api/notifications/api/v1/notifications\`.`,
     );
     if (bp.notification.include_admin_portal) {
       consoles.push({
-        module: 'Notification Service Portal',
+        module: 'Notification Portal',
         local_url: 'http://localhost:8080/api/notifications/',
         purpose: `Configure ${bp.notification.channels.join(', ')} credentials, templates, and view delivery logs.`,
       });
     }
   }
   if (bp.file.enabled) {
+    requiredPages.push({
+      page: 'Media & Files',
+      purpose: 'Interactive drag/select file & image uploader with instant thumbnail gallery preview.',
+    });
     steps.push(
-      `FILE MODULE ENABLED (${bp.file.provider}): Implement file/image upload using presigned URLs via \`POST \${VITE_API_GATEWAY_URL}/api/files/api/v1/files/presign-upload\`.`,
+      `FILE STORAGE ENABLED: Build a clean Media/File upload view calling \`POST \${VITE_API_GATEWAY_URL}/api/files/api/v1/files/presign-upload\` with instant preview.`,
     );
   }
   if (bp.chatbot.enabled) {
+    requiredPages.push({
+      page: 'AI Assistant',
+      purpose: 'Floating or dedicated AI Assistant chat with document upload (.txt/.md) so users can ask questions against uploaded knowledge.',
+    });
     steps.push(
-      `AI RAG CHATBOT ENABLED (${bp.chatbot.llm_providers.join(', ')}): Include an AI Assistant widget + document upload panel calling \`/api/chat/api/v1/documents\` and \`/api/chat/api/v1/chat\`.`,
+      `AI ASSISTANT ENABLED: Include an interactive AI Assistant chat + document upload wired to \`/api/chat/api/v1/documents\` and \`/api/chat/api/v1/chat\`.`,
     );
     consoles.push({
-      module: 'AI RAG Service',
+      module: 'AI Assistant Service',
       local_url: 'http://localhost:8080/api/chat/',
       purpose: `Insert AI provider API keys (${bp.chatbot.llm_providers.join(', ')}) and upload knowledge base documents.`,
     });
   }
-  if (bp.geo.enabled) {
+  if (bp.search.enabled) {
     steps.push(
-      `GEO / SHIPPING MODULE ENABLED: Add address lookup & shipping fee estimator calling \`POST \${VITE_API_GATEWAY_URL}/api/geo/api/v1/geo/shipping-fee\`.`,
+      'SEARCH ENABLED: Add live keyword search, category filter, price range filter, and sort controls directly on the main listing view.',
+    );
+  }
+  if (bp.geo.enabled) {
+    requiredPages.push({
+      page: 'Delivery & Shipping Estimator',
+      purpose: 'Interactive address + package weight form that estimates distance, delivery time, and shipping fee.',
+    });
+    steps.push(
+      `SHIPPING ENABLED: Add a Delivery Fee Estimator view calling \`POST \${VITE_API_GATEWAY_URL}/api/geo/api/v1/geo/shipping-fee\`.`,
     );
   }
 
-  return { agent_steps: steps, admin_consoles_after_export: consoles };
+  return {
+    design_system: DEFAULT_DESIGN_SYSTEM,
+    required_pages: requiredPages,
+    agent_steps: steps,
+    admin_consoles_after_export: consoles,
+  };
 }

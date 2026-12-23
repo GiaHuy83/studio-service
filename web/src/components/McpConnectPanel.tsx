@@ -43,14 +43,7 @@ export function McpConnectPanel({ locale, tokens, modules, blueprint, snippets, 
     }
   };
 
-  const moduleNames = modules.map((m) => m.name).join(', ') || 'Core Modules';
-  const authDetail = blueprint?.auth.enabled
-    ? ` Build a Login page with ONLY these methods: [${blueprint.auth.login_methods.join(', ')}] wired to Aegis Auth.`
-    : '';
-  const payDetail = blueprint?.payment.enabled
-    ? ` Wire Checkout to Payment Gateway (${blueprint.payment.providers.join(', ')}).`
-    : '';
-  const samplePrompt = `Call get_project_context first to inspect my module_blueprint (${moduleNames}) and assembly_guide. If I need different login methods or modules, ask me and call configure_project_modules.${authDetail}${payDetail} Then define_entity_schemas, seed_sandbox_data, and push the full interactive React app via upsert_workspace_files.`;
+  const samplePrompt = `Call get_project_context first to inspect my module_blueprint, design_system palette, strict_ui_copy_rules, and required_pages. Follow the design_system colors (#FFFFFF, #FAFAFA, #0A0A0B, #E10613) and NEVER show technical jargon (no API, CRUD, POST, Sandbox, OIDC, Webhook, or provider names) on the UI. Build a complete, clean industry-standard app with: (1) a Landing/Home view, (2) a Sign In view with my enabled login methods, and (3) interactive demo views for every enabled feature (Catalog/Checkout, Send Email & Messages, Media Upload, AI Assistant, Search, Shipping). Push all frontend files under /frontend/src/* via upsert_workspace_files.`;
 
   const snippetJson = effectiveSnippets
     ? JSON.stringify(effectiveSnippets[ideTab], null, 2)

@@ -84,7 +84,7 @@ const BellSvg = () => (
 
 export default function App() {
   const bp = MODULE_BLUEPRINT;
-  const [tab, setTab] = useState<'products' | 'orders' | 'shipping' | 'files'>('products');
+  const [tab, setTab] = useState<'home' | 'products' | 'orders' | 'messages' | 'shipping' | 'files'>('home');
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [totalProducts, setTotalProducts] = useState(0);
@@ -94,6 +94,12 @@ export default function App() {
   const [priceRange, setPriceRange] = useState('ALL');
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<{ title: string; subtitle?: string } | null>(null);
+
+  // 03 Interactive Email & Message Composer
+  const [msgChannel, setMsgChannel] = useState<string>(bp.notification.channels[0] || 'email_resend');
+  const [msgRecipient, setMsgRecipient] = useState('customer@example.com');
+  const [msgSubject, setMsgSubject] = useState('Welcome to Core Store');
+  const [msgBody, setMsgBody] = useState('Your account is ready. Thank you for joining us!');
 
   // 01 Auth
   const [authOpen, setAuthOpen] = useState(false);
@@ -295,12 +301,20 @@ export default function App() {
         </div>
 
         <nav className="cs-nav">
+          <button onClick={() => setTab('home')} style={{ padding: '6px 12px', fontSize: 12, fontWeight: 600, border: 'none', borderBottom: tab === 'home' ? '2px solid #E10613' : '2px solid transparent', background: 'transparent', color: tab === 'home' ? '#0a0a0b' : '#737373', cursor: 'pointer' }}>
+            Home
+          </button>
           <button onClick={() => setTab('products')} style={{ padding: '6px 12px', fontSize: 12, fontWeight: 600, border: 'none', borderBottom: tab === 'products' ? '2px solid #E10613' : '2px solid transparent', background: 'transparent', color: tab === 'products' ? '#0a0a0b' : '#737373', cursor: 'pointer' }}>
             Catalog ({totalProducts})
           </button>
           <button onClick={() => setTab('orders')} style={{ padding: '6px 12px', fontSize: 12, fontWeight: 600, border: 'none', borderBottom: tab === 'orders' ? '2px solid #E10613' : '2px solid transparent', background: 'transparent', color: tab === 'orders' ? '#0a0a0b' : '#737373', cursor: 'pointer' }}>
             Orders ({totalOrders})
           </button>
+          {bp.notification.enabled && (
+            <button onClick={() => setTab('messages')} style={{ padding: '6px 12px', fontSize: 12, fontWeight: 600, border: 'none', borderBottom: tab === 'messages' ? '2px solid #E10613' : '2px solid transparent', background: 'transparent', color: tab === 'messages' ? '#0a0a0b' : '#737373', cursor: 'pointer' }}>
+              Messages
+            </button>
+          )}
           {bp.file.enabled && (
             <button onClick={() => setTab('files')} style={{ padding: '6px 12px', fontSize: 12, fontWeight: 600, border: 'none', borderBottom: tab === 'files' ? '2px solid #E10613' : '2px solid transparent', background: 'transparent', color: tab === 'files' ? '#0a0a0b' : '#737373', cursor: 'pointer' }}>
               Media ({mediaFiles.length})
@@ -373,6 +387,181 @@ export default function App() {
 
       {/* Main Content */}
       <main className="cs-main">
+        {tab === 'home' && (
+          <div style={{ maxWidth: 820, margin: '8px auto 0' }}>
+            <div style={{ border: '1px solid #ececec', borderTop: '3px solid #E10613', padding: '32px 28px', background: '#fff' }}>
+              <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.16em', color: '#E10613' }}>
+                Modern Commerce Experience
+              </div>
+              <h1 style={{ fontSize: 34, fontWeight: 800, letterSpacing: '-0.03em', lineHeight: 1.1, margin: '12px 0 12px' }}>
+                Everything your customers need, in one clean workspace.
+              </h1>
+              <p style={{ fontSize: 14, color: '#525252', lineHeight: 1.6, maxWidth: 560, margin: '0 0 22px' }}>
+                Browse curated products, check out seamlessly, send instant customer emails and alerts, manage files, and estimate delivery fees right from this live storefront.
+              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                <button
+                  onClick={() => setTab('products')}
+                  style={{ padding: '11px 20px', background: '#E10613', color: '#fff', border: 'none', fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', cursor: 'pointer' }}
+                >
+                  Explore Catalog
+                </button>
+                {bp.auth.enabled && (
+                  <button
+                    onClick={() => setAuthOpen(true)}
+                    style={{ padding: '11px 20px', background: '#0a0a0b', color: '#fff', border: 'none', fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', cursor: 'pointer' }}
+                  >
+                    {signedInUser ? \`Signed in as \${signedInUser}\` : 'Sign In'}
+                  </button>
+                )}
+                {bp.notification.enabled && (
+                  <button
+                    onClick={() => setTab('messages')}
+                    style={{ padding: '11px 18px', background: '#fff', color: '#0a0a0b', border: '1px solid #d4d4d4', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Try Email & Alerts
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="cs-grid" style={{ marginTop: 18 }}>
+              <div onClick={() => setTab('products')} style={{ border: '1px solid #e5e5e5', padding: 18, cursor: 'pointer', background: '#fafafa' }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: '#E10613' }}>01</div>
+                <div style={{ fontSize: 14, fontWeight: 700, marginTop: 6 }}>Storefront & Checkout</div>
+                <div style={{ fontSize: 12, color: '#525252', marginTop: 4 }}>Search products, place an order, and preview instant QR payment.</div>
+              </div>
+              {bp.notification.enabled && (
+                <div onClick={() => setTab('messages')} style={{ border: '1px solid #e5e5e5', padding: 18, cursor: 'pointer', background: '#fafafa' }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#E10613' }}>02</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, marginTop: 6 }}>Email & Instant Alerts</div>
+                  <div style={{ fontSize: 12, color: '#525252', marginTop: 4 }}>Send test emails or team alerts and inspect delivery logs live.</div>
+                </div>
+              )}
+              {bp.file.enabled && (
+                <div onClick={() => setTab('files')} style={{ border: '1px solid #e5e5e5', padding: 18, cursor: 'pointer', background: '#fafafa' }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#E10613' }}>03</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, marginTop: 6 }}>Media & Documents</div>
+                  <div style={{ fontSize: 12, color: '#525252', marginTop: 4 }}>Upload product images or files with immediate gallery preview.</div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {tab === 'messages' && bp.notification.enabled && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 18, maxWidth: 820 }}>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!msgRecipient.trim() || !msgSubject.trim()) return;
+                const label =
+                  msgChannel === 'email_resend' || msgChannel === 'smtp'
+                    ? 'Email'
+                    : msgChannel === 'discord'
+                      ? 'Team Chat'
+                      : 'Telegram';
+                pushAlert(\`\${label} sent to \${msgRecipient.trim()}\`, \`\${msgSubject.trim()} — \${msgBody.trim().slice(0, 70)}\`);
+              }}
+              style={{ border: '1px solid #e5e5e5', padding: 20, background: '#fff' }}
+            >
+              <h3 style={{ margin: '0 0 4px', fontSize: 16, fontWeight: 800 }}>Send Email or Message</h3>
+              <p style={{ margin: '0 0 16px', fontSize: 12, color: '#525252' }}>
+                Test how customer emails and team notifications are delivered.
+              </p>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
+                {bp.notification.channels.map((ch) => {
+                  const label = ch === 'email_resend' ? 'Email' : ch === 'smtp' ? 'Backup Email' : ch === 'discord' ? 'Team Chat' : 'Telegram';
+                  return (
+                    <button
+                      key={ch}
+                      type="button"
+                      onClick={() => setMsgChannel(ch)}
+                      style={{
+                        padding: '6px 12px',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        border: '1px solid',
+                        borderColor: msgChannel === ch ? '#0a0a0b' : '#d4d4d4',
+                        background: msgChannel === ch ? '#0a0a0b' : '#fff',
+                        color: msgChannel === ch ? '#fff' : '#0a0a0b',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 10 }}>
+                Recipient
+                <input
+                  required
+                  value={msgRecipient}
+                  onChange={(e) => setMsgRecipient(e.target.value)}
+                  placeholder="customer@example.com"
+                  style={{ display: 'block', width: '100%', marginTop: 4, padding: '8px 10px', fontSize: 13, border: '1px solid #d4d4d4' }}
+                />
+              </label>
+
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 10 }}>
+                Subject
+                <input
+                  required
+                  value={msgSubject}
+                  onChange={(e) => setMsgSubject(e.target.value)}
+                  style={{ display: 'block', width: '100%', marginTop: 4, padding: '8px 10px', fontSize: 13, border: '1px solid #d4d4d4' }}
+                />
+              </label>
+
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 14 }}>
+                Message
+                <textarea
+                  rows={3}
+                  value={msgBody}
+                  onChange={(e) => setMsgBody(e.target.value)}
+                  style={{ display: 'block', width: '100%', marginTop: 4, padding: '8px 10px', fontSize: 13, border: '1px solid #d4d4d4', fontFamily: 'inherit' }}
+                />
+              </label>
+
+              <button
+                type="submit"
+                style={{ width: '100%', padding: '10px 14px', background: '#E10613', color: '#fff', border: 'none', fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', cursor: 'pointer' }}
+              >
+                Send Message
+              </button>
+            </form>
+
+            <div style={{ border: '1px solid #e5e5e5', padding: 20, background: '#fafafa' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <strong style={{ fontSize: 14 }}>Sent History ({alerts.length})</strong>
+                {alerts.length > 0 && (
+                  <button onClick={() => setAlerts([])} style={{ background: 'none', border: 'none', fontSize: 11, color: '#737373', cursor: 'pointer' }}>
+                    Clear
+                  </button>
+                )}
+              </div>
+              {alerts.length === 0 ? (
+                <p style={{ fontSize: 12, color: '#737373', margin: 0 }}>
+                  Send a test email or alert on the left to see delivery confirmation appear here immediately.
+                </p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {alerts.map((a) => (
+                    <div key={a.id} style={{ border: '1px solid #e5e5e5', borderLeft: '3px solid #E10613', background: '#fff', padding: 10 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700 }}>{a.title}</div>
+                      <div style={{ fontSize: 11, color: '#525252', marginTop: 2 }}>{a.detail}</div>
+                      <div style={{ fontSize: 10, color: '#a3a3a3', marginTop: 4 }}>Delivered · {a.time}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {tab === 'products' && (
           <>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 20 }}>
