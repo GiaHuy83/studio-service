@@ -289,7 +289,12 @@ export class StudioApiClient {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       throw new Error(body.error || `Checkout failed (${res.status})`);
     }
-    return res.json() as Promise<{ order_id: string; checkout_url?: string; already_unlocked?: boolean }>;
+    return res.json() as Promise<{
+      order_id: string;
+      checkout_url?: string;
+      qr_data?: string;
+      already_unlocked?: boolean;
+    }>;
   }
 
   async triggerExport(projectId: string, body: { target_backend_lang: string; doc_locale: 'en' | 'vi'; include_seed_sql: boolean }) {

@@ -1,4 +1,5 @@
-import { CheckCircle2, Download, Lock, X } from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, Lock, QrCode, X } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { useState } from 'react';
 import type { EntitlementState, ModuleManifestSummary } from '../api/studioApi';
 import type { Locale } from '../i18n';
@@ -14,7 +15,7 @@ interface Props {
   exportStatus: string | null;
   downloadUrl: string | null;
   onClose: () => void;
-  onCheckout: () => Promise<{ checkout_url?: string }>;
+  onCheckout: () => Promise<{ order_id?: string; checkout_url?: string; qr_data?: string; already_unlocked?: boolean }>;
   onExport: (opts: { target_backend_lang: string; doc_locale: 'en' | 'vi'; include_seed_sql: boolean }) => Promise<void>;
 }
 
@@ -36,6 +37,7 @@ export function ExportPaywallModal({
   const [includeSeedSql, setIncludeSeedSql] = useState(true);
   const [busy, setBusy] = useState(false);
   const [waitingPayment, setWaitingPayment] = useState(false);
+  const [qrCheckout, setQrCheckout] = useState<{ orderId: string; qrData: string; checkoutUrl?: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   if (!open) return null;
@@ -47,7 +49,14 @@ export function ExportPaywallModal({
     setActionError(null);
     try {
       const res = await onCheckout();
-      if (res.checkout_url) {
+      if (res.qr_data) {
+        setQrCheckout({
+          orderId: res.order_id ?? '',
+          qrData: res.qr_data,
+          checkoutUrl: res.checkout_url,
+        });
+        setWaitingPayment(true);
+      } else if (res.checkout_url) {
         window.open(res.checkout_url, '_blank', 'noopener,noreferrer');
         setWaitingPayment(true);
       }
@@ -152,26 +161,87 @@ export function ExportPaywallModal({
 
           {/* Locked vs Unlocked Actions */}
           {isLocked ? (
-            <div className="border-l-2 border-[#E10613] bg-neutral-50 p-4">
-              <p className="text-xs text-neutral-600">{t.exportModal.lockedNotice}</p>
-              <div className="mt-3 flex items-center justify-between">
-                <span className="font-mono text-lg font-bold text-[#0a0a0b]">
-                  {(entitlement.price ?? 190000).toLocaleString()} {entitlement.currency ?? 'VND'}
-                </span>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleCheckout}
-                  className="flex items-center gap-1.5 bg-[#E10613] px-4 py-2 text-xs font-bold uppercase tracking-wider text-white transition hover:bg-[#c10510] disabled:opacity-50"
-                >
-                  <Lock className="h-3.5 w-3.5" />
-                  {t.exportModal.proceedToCheckout}
-                </button>
+            qrCheckout ? (
+              <div className="border border-neutral-200 border-t-2 border-t-[#E10613] bg-white p-4">
+                <div className="flex items-center justify-between border-b border-neutral-100 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <QrCode className="h-4 w-4 text-[#E10613]" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#0a0a0b]">
+                      {locale === 'vi' ? 'Quét mã VietQR để thanh toán' : 'Scan VietQR to Pay'}
+                    </span>
+                  </div>
+                  <span className="font-mono text-sm font-extrabold text-[#E10613]">
+                    {(entitlement.price ?? 190000).toLocaleString()} {entitlement.currency ?? 'VND'}
+                  </span>
+                </div>
+
+                <div className="mt-4 flex flex-col items-center gap-3 sm:flex-row sm:items-start">
+                  <div className="shrink-0 border-2 border-[#0a0a0b] bg-white p-2">
+                    <QRCodeSVG value={qrCheckout.qrData} size={184} level="M" includeMargin={false} />
+                  </div>
+                  <div className="flex-1 space-y-2 text-xs text-neutral-600">
+                    <p className="leading-relaxed">
+                      {locale === 'vi'
+                        ? 'Mở ứng dụng ngân hàng bất kỳ và quét mã VietQR bên cạnh. Hệ thống sẽ tự động mở khóa Export ngay sau khi nhận được thanh toán.'
+                        : 'Open any banking app and scan the VietQR code. Export unlocks automatically the moment payment is confirmed.'}
+                    </p>
+                    {qrCheckout.orderId && (
+                      <div className="border border-neutral-200 bg-neutral-50 px-2.5 py-1.5 font-mono text-[11px] text-neutral-700">
+                        Order: <strong className="text-[#0a0a0b]">{qrCheckout.orderId.slice(0, 12)}</strong>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2 pt-1 font-mono text-[11px] font-semibold text-[#E10613]">
+                      <span className="h-2 w-2 animate-pulse rounded-full bg-[#E10613]" />
+                      {t.exportModal.waitingForPayment}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQrCheckout(null);
+                          setWaitingPayment(false);
+                        }}
+                        className="text-[11px] font-semibold text-neutral-500 underline hover:text-[#0a0a0b]"
+                      >
+                        {locale === 'vi' ? 'Quay lại' : 'Back'}
+                      </button>
+                      {qrCheckout.checkoutUrl && (
+                        <a
+                          href={qrCheckout.checkoutUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-500 hover:text-[#0a0a0b]"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          {locale === 'vi' ? 'Mở trang thanh toán ngoài' : 'Open external page'}
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
-              {waitingPayment && (
-                <p className="mt-2 animate-pulse font-mono text-xs text-[#E10613]">{t.exportModal.waitingForPayment}</p>
-              )}
-            </div>
+            ) : (
+              <div className="border-l-2 border-[#E10613] bg-neutral-50 p-4">
+                <p className="text-xs text-neutral-600">{t.exportModal.lockedNotice}</p>
+                <div className="mt-3 flex items-center justify-between">
+                  <span className="font-mono text-lg font-bold text-[#0a0a0b]">
+                    {(entitlement.price ?? 190000).toLocaleString()} {entitlement.currency ?? 'VND'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleCheckout}
+                    className="flex items-center gap-1.5 bg-[#E10613] px-4 py-2 text-xs font-bold uppercase tracking-wider text-white transition hover:bg-[#c10510] disabled:opacity-50"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    {busy ? (locale === 'vi' ? 'Đang tạo QR...' : 'Generating QR...') : t.exportModal.proceedToCheckout}
+                  </button>
+                </div>
+                {waitingPayment && (
+                  <p className="mt-2 animate-pulse font-mono text-xs text-[#E10613]">{t.exportModal.waitingForPayment}</p>
+                )}
+              </div>
+            )
           ) : (
             <div className="space-y-3">
               {exportStatus && (
