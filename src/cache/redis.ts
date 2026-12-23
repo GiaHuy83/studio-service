@@ -75,6 +75,14 @@ export class UpstashRedisCache implements CacheClient {
       lazyConnect: true,
       tls: url.startsWith('rediss://') ? {} : undefined,
     });
+    let lastErrLog = 0;
+    this.client.on('error', (err) => {
+      const now = Date.now();
+      if (now - lastErrLog > 30_000) {
+        lastErrLog = now;
+        console.warn('[studio-service] Redis connection error (falling back gracefully):', err.message);
+      }
+    });
   }
 
   async get(key: string): Promise<string | null> {
@@ -119,8 +127,15 @@ export class UpstashRedisCache implements CacheClient {
 }
 
 export function createCacheClient(upstashUrl: string, prefix = 'studio:'): CacheClient {
-  if (upstashUrl && upstashUrl.trim().length > 0) {
-    return new UpstashRedisCache(upstashUrl.trim(), prefix);
+  const trimmed = (upstashUrl ?? '').trim();
+  if (trimmed.length > 0) {
+    if (!/^rediss?:\/\//i.test(trimmed)) {
+      console.warn(
+        '[studio-service] Ignoring invalid UPSTASH_REDIS_URL (must start with rediss:// or redis://, not https:// REST URL). Falling back to MemoryCache.',
+      );
+      return new MemoryCache(prefix);
+    }
+    return new UpstashRedisCache(trimmed, prefix);
   }
   return new MemoryCache(prefix);
 }
