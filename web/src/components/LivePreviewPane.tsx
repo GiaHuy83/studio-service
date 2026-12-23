@@ -24,8 +24,23 @@ interface Props {
   onPreviewError: (err: { source: 'BUNDLER' | 'RUNTIME'; file_path?: string; line?: number; message: string }) => void;
 }
 
-function SandpackErrorBridge({ onPreviewError }: { onPreviewError: Props['onPreviewError'] }) {
+function SandpackErrorBridge({
+  files,
+  onPreviewError,
+}: {
+  files: Record<string, string>;
+  onPreviewError: Props['onPreviewError'];
+}) {
   const { sandpack } = useSandpack();
+
+  // Hot-update changed files directly into the running Sandpack bundler (~150ms HMR, zero iframe remount!)
+  useEffect(() => {
+    for (const [filePath, code] of Object.entries(files)) {
+      if (sandpack.files[filePath]?.code !== code) {
+        sandpack.updateFile(filePath, code);
+      }
+    }
+  }, [files]);
 
   useEffect(() => {
     if (sandpack.error?.message) {
@@ -93,6 +108,16 @@ export const STUDIO_ENV = {
 `;
     return map;
   }, [files, sandboxEnv]);
+
+  // Avoid redundant external npm resolution for react/react-dom (already built into react-ts template)
+  const extraDependencies = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const [pkg, ver] of Object.entries(dependencies || {})) {
+      if (pkg === 'react' || pkg === 'react-dom') continue;
+      out[pkg] = ver;
+    }
+    return out;
+  }, [dependencies]);
 
   const widthClass =
     viewport === 'mobile' ? 'max-w-[390px]' : viewport === 'tablet' ? 'max-w-[768px]' : 'w-full';
@@ -164,18 +189,19 @@ export const STUDIO_ENV = {
         </div>
       </div>
 
-      {/* Full-Height Sandpack Preview */}
+      {/* Full-Height Sandpack Preview (persistent iframe + instant HMR file sync) */}
       <div className="flex flex-1 justify-center overflow-hidden p-0 sm:p-4">
         <div className={`${widthClass} flex h-full w-full flex-col overflow-hidden bg-white sm:border sm:border-neutral-300 sm:shadow-sm`}>
           <SandpackProvider
-            key={`${version}-${reloadNonce}`}
+            key={reloadNonce}
             template="react-ts"
             theme="light"
             files={sandpackFiles}
-            customSetup={{ dependencies }}
+            customSetup={Object.keys(extraDependencies).length > 0 ? { dependencies: extraDependencies } : undefined}
+            options={{ recompileMode: 'delayed', recompileDelay: 200 }}
             style={{ height: '100%', display: 'flex', flexDirection: 'column', flex: 1 }}
           >
-            <SandpackErrorBridge onPreviewError={onPreviewError} />
+            <SandpackErrorBridge files={sandpackFiles} onPreviewError={onPreviewError} />
             <SandpackLayout style={{ height: '100%', flex: 1, border: 'none', borderRadius: 0 }}>
               <SandpackPreview style={{ height: '100%', flex: 1 }} showOpenInCodeSandbox={false} />
             </SandpackLayout>
