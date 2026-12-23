@@ -203,37 +203,42 @@ export class HttpApiGatewayClient implements ApiGatewayClient {
       const cached = await this.cache.get(cacheKey);
       if (cached) return JSON.parse(cached) as ProjectManifest;
 
-      try {
-        const res = await this.fetchWithRetry(
-          `/api/control-plane/internal/config/${encodeURIComponent(projectId)}`,
-          {
-            method: 'GET',
-            headers: { 'X-Internal-Secret': this.env.STUDIO_CONTROL_PLANE_KEY },
-          },
-          false,
-          Math.min(this.timeoutMs, 2500),
-        );
-        if (res.ok) {
-          const data = (await res.json()) as {
-            project_id: string;
-            slug: string;
-            name?: string;
-            config?: Record<string, unknown>;
-            enabled_modules?: ModuleManifestSummary[];
-          };
+      // Circuit breaker: skip waiting if Control Plane Gateway was recently unreachable
+      const cpDown = await this.cache.get('gw:cp_down');
+      if (!cpDown) {
+        try {
+          const res = await this.fetchWithRetry(
+            `/api/control-plane/internal/config/${encodeURIComponent(projectId)}`,
+            {
+              method: 'GET',
+              headers: { 'X-Internal-Secret': this.env.STUDIO_CONTROL_PLANE_KEY },
+            },
+            false,
+            Math.min(this.timeoutMs, 1500),
+          );
+          if (res.ok) {
+            const data = (await res.json()) as {
+              project_id: string;
+              slug: string;
+              name?: string;
+              config?: Record<string, unknown>;
+              enabled_modules?: ModuleManifestSummary[];
+            };
 
-          const manifest: ProjectManifest = {
-            projectId: data.project_id ?? projectId,
-            projectSlug: data.slug ?? 'project',
-            projectName: data.name ?? data.slug ?? 'Project',
-            enabledModules: data.enabled_modules ?? inferModulesFromConfig(data.config ?? {}),
-            publicConfig: stripSensitiveKeys(data.config ?? {}),
-          };
-          await this.cache.set(cacheKey, JSON.stringify(manifest), 300);
-          return manifest;
+            const manifest: ProjectManifest = {
+              projectId: data.project_id ?? projectId,
+              projectSlug: data.slug ?? 'project',
+              projectName: data.name ?? data.slug ?? 'Project',
+              enabledModules: data.enabled_modules ?? inferModulesFromConfig(data.config ?? {}),
+              publicConfig: stripSensitiveKeys(data.config ?? {}),
+            };
+            await this.cache.set(cacheKey, JSON.stringify(manifest), 300);
+            return manifest;
+          }
+          await this.cache.set('gw:cp_down', '1', 300);
+        } catch {
+          await this.cache.set('gw:cp_down', '1', 300);
         }
-      } catch {
-        // Control Plane unreachable — fall through to standalone studio manifest
       }
 
       const fallback: ProjectManifest = {
@@ -250,34 +255,50 @@ export class HttpApiGatewayClient implements ApiGatewayClient {
           file_provider: 'r2',
         },
       };
-      await this.cache.set(cacheKey, JSON.stringify(fallback), 60);
+      await this.cache.set(cacheKey, JSON.stringify(fallback), 300);
       return fallback;
     },
 
     issueSandboxToken: async (projectId: string): Promise<SandboxTokenResponse> => {
-      try {
-        const res = await this.fetchWithRetry(
-          `/api/control-plane/internal/projects/${encodeURIComponent(projectId)}/sandbox-token`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Internal-Secret': this.env.STUDIO_CONTROL_PLANE_KEY,
+      const cacheKey = `sandbox_token:${projectId}`;
+      const cached = await this.cache.get(cacheKey);
+      if (cached) return JSON.parse(cached) as SandboxTokenResponse;
+
+      const cpDown = await this.cache.get('gw:cp_down');
+      if (!cpDown) {
+        try {
+          const res = await this.fetchWithRetry(
+            `/api/control-plane/internal/projects/${encodeURIComponent(projectId)}/sandbox-token`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Internal-Secret': this.env.STUDIO_CONTROL_PLANE_KEY,
+              },
+              body: JSON.stringify({ ttl_seconds: 5400, scopes: ['sandbox:read', 'sandbox:write'] }),
             },
-            body: JSON.stringify({ ttl_seconds: 5400, scopes: ['sandbox:read', 'sandbox:write'] }),
-          },
-          false,
-          Math.min(this.timeoutMs, 2500),
-        );
-        if (res.ok) {
-          return (await res.json()) as SandboxTokenResponse;
+            false,
+            Math.min(this.timeoutMs, 1500),
+          );
+          if (res.ok) {
+            const tok = (await res.json()) as SandboxTokenResponse;
+            await this.cache.set(cacheKey, JSON.stringify(tok), 1800);
+            return tok;
+          }
+          await this.cache.set('gw:cp_down', '1', 300);
+        } catch {
+          await this.cache.set('gw:cp_down', '1', 300);
         }
-      } catch {
-        // Gateway unreachable — fall back to studio-scoped HMAC sandbox token
       }
 
       const signed = signSandboxToken(projectId, this.env.TOKEN_HASH_PEPPER, 5400);
-      return { token: signed.token, expiresAt: signed.expiresAt, scopes: ['sandbox:read', 'sandbox:write'] };
+      const out: SandboxTokenResponse = {
+        token: signed.token,
+        expiresAt: signed.expiresAt,
+        scopes: ['sandbox:read', 'sandbox:write'],
+      };
+      await this.cache.set(cacheKey, JSON.stringify(out), 1800);
+      return out;
     },
 
     verifyUserSession: async (bearerToken: string, projectId: string): Promise<VerifiedSession | null> => {
@@ -317,7 +338,7 @@ export class HttpApiGatewayClient implements ApiGatewayClient {
           if (uRes.ok) {
             const profile = (await uRes.json()) as { sub?: string; email?: string };
             if (profile.sub) {
-              await this.cache.set(cacheKey, JSON.stringify({ userId: profile.sub, email: profile.email ?? '' }), 120);
+              await this.cache.set(cacheKey, JSON.stringify({ userId: profile.sub, email: profile.email ?? '' }), 600);
               return { userId: profile.sub, email: profile.email ?? '', projectIds: [], isAdmin: false };
             }
           }

@@ -1,16 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { StudioApiClient, type StudioStateResponse, type UserProjectSummary } from './api/studioApi';
-import { ExportPaywallModal } from './components/ExportPaywallModal';
-import { FilesSchemaPanel } from './components/FilesSchemaPanel';
 import { LandingPage } from './components/LandingPage';
-import { LivePreviewPane } from './components/LivePreviewPane';
 import { McpConnectPanel } from './components/McpConnectPanel';
 import { ModuleAssemblyPanel } from './components/ModuleAssemblyPanel';
-import { SandboxInspector } from './components/SandboxInspector';
 import { StudioHeader } from './components/StudioHeader';
 import { StudioLoader } from './components/StudioLoader';
 import { useStudioEvents } from './hooks/useStudioEvents';
 import { getDict, type Locale } from './i18n';
+
+const LivePreviewPane = lazy(() =>
+  import('./components/LivePreviewPane').then((m) => ({ default: m.LivePreviewPane })),
+);
+const ExportPaywallModal = lazy(() =>
+  import('./components/ExportPaywallModal').then((m) => ({ default: m.ExportPaywallModal })),
+);
+const FilesSchemaPanel = lazy(() =>
+  import('./components/FilesSchemaPanel').then((m) => ({ default: m.FilesSchemaPanel })),
+);
+const SandboxInspector = lazy(() =>
+  import('./components/SandboxInspector').then((m) => ({ default: m.SandboxInspector })),
+);
 
 export function App() {
   const params = new URLSearchParams(window.location.search);
@@ -258,74 +267,90 @@ export function App() {
               />
             )}
             {activeTab === 'files' && (
-              <FilesSchemaPanel
-                locale={locale}
-                version={studio.workspace.version}
-                files={studio.files}
-                schemas={studio.schemas}
-                recordCounts={studio.record_counts}
-              />
+              <Suspense fallback={<div className="p-5 text-xs text-neutral-400">Loading files...</div>}>
+                <FilesSchemaPanel
+                  locale={locale}
+                  version={studio.workspace.version}
+                  files={studio.files}
+                  schemas={studio.schemas}
+                  recordCounts={studio.record_counts}
+                />
+              </Suspense>
             )}
             {activeTab === 'sandbox' && (
-              <SandboxInspector
-                locale={locale}
-                api={api}
-                sandboxCrudUrl={studio.sandbox.sandbox_crud_url}
-                sandboxToken={studio.sandbox.token}
-                schemas={studio.schemas}
-                previewErrors={studio.preview_errors}
-                refreshSignal={sandboxRefresh}
-              />
+              <Suspense fallback={<div className="p-5 text-xs text-neutral-400">Loading sandbox...</div>}>
+                <SandboxInspector
+                  locale={locale}
+                  api={api}
+                  sandboxCrudUrl={studio.sandbox.sandbox_crud_url}
+                  sandboxToken={studio.sandbox.token}
+                  schemas={studio.schemas}
+                  previewErrors={studio.preview_errors}
+                  refreshSignal={sandboxRefresh}
+                />
+              </Suspense>
             )}
           </div>
         </aside>
 
-        {/* Right Panel: Live Sandpack Preview */}
+        {/* Right Panel: Live Sandpack Preview (lazy-loaded so Landing Page stays ultra-light) */}
         <main className={`${mobilePane === 'preview' ? 'block' : 'hidden'} h-full overflow-hidden lg:col-span-7 lg:block`}>
-          <LivePreviewPane
-            locale={locale}
-            version={studio.workspace.version}
-            files={studio.files}
-            dependencies={studio.workspace.dependencies_json}
-            sandboxEnv={{
-              apiGatewayUrl: studio.sandbox.api_gateway_url,
-              sandboxToken: studio.sandbox.token,
-              sandboxCrudUrl: studio.sandbox.sandbox_crud_url,
-            }}
-            onWarmup={async () => {
-              await api.warmup(projectId);
-            }}
-            onPreviewError={(err) => {
-              void api.reportPreviewError(projectId, err);
-            }}
-          />
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center bg-neutral-50 text-xs font-medium text-neutral-500">
+                Loading preview engine...
+              </div>
+            }
+          >
+            <LivePreviewPane
+              locale={locale}
+              version={studio.workspace.version}
+              files={studio.files}
+              dependencies={studio.workspace.dependencies_json}
+              sandboxEnv={{
+                apiGatewayUrl: studio.sandbox.api_gateway_url,
+                sandboxToken: studio.sandbox.token,
+                sandboxCrudUrl: studio.sandbox.sandbox_crud_url,
+              }}
+              onWarmup={async () => {
+                await api.warmup(projectId);
+              }}
+              onPreviewError={(err) => {
+                void api.reportPreviewError(projectId, err);
+              }}
+            />
+          </Suspense>
         </main>
       </div>
 
-      <ExportPaywallModal
-        open={exportOpen}
-        locale={locale}
-        modules={studio.manifest.enabledModules}
-        entitlement={studio.entitlement}
-        targetBackend={targetBackend}
-        onTargetBackendChange={setTargetBackend}
-        exportStatus={exportStatus}
-        downloadUrl={downloadUrl}
-        onClose={() => setExportOpen(false)}
-        onCheckout={() => api.createCheckout(projectId)}
-        onExport={async (opts) => {
-          setExportStatus('ASSEMBLING');
-          setDownloadUrl(null);
-          const { status, data } = await api.triggerExport(projectId, opts);
-          if (status === 200 && data.download_endpoint) {
-            setExportStatus('READY');
-            setDownloadUrl(`${apiBase}${data.download_endpoint}?token=${encodeURIComponent(authToken)}`);
-            await loadStudio();
-          } else {
-            setExportStatus('FAILED');
-          }
-        }}
-      />
+      {exportOpen && (
+        <Suspense fallback={null}>
+          <ExportPaywallModal
+            open={exportOpen}
+            locale={locale}
+            modules={studio.manifest.enabledModules}
+            entitlement={studio.entitlement}
+            targetBackend={targetBackend}
+            onTargetBackendChange={setTargetBackend}
+            exportStatus={exportStatus}
+            downloadUrl={downloadUrl}
+            onClose={() => setExportOpen(false)}
+            onCheckout={() => api.createCheckout(projectId)}
+            onExport={async (opts) => {
+              setExportStatus('ASSEMBLING');
+              setDownloadUrl(null);
+              const { status, data } = await api.triggerExport(projectId, opts);
+              if (status === 200 && data.download_endpoint) {
+                setExportStatus('READY');
+                setDownloadUrl(`${apiBase}${data.download_endpoint}?token=${encodeURIComponent(authToken)}`);
+                await loadStudio();
+              } else {
+                setExportStatus('FAILED');
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -81,23 +81,32 @@ export function createStudioRouter(deps: StudioRouterDeps): Hono<StudioAuthEnv> 
     }
   });
 
-  // GET /api/v1/projects/:projectId/studio — full workspace state + fresh short-lived Sandbox Token
+  // GET /api/v1/projects/:projectId/studio — parallelized DB reads + cached manifest/sandbox token
   app.get('/projects/:projectId/studio', ownerGuard, async (c) => {
     const projectId = c.req.param('projectId')!;
     const session = c.get('session');
-    const manifest = await gatewayClient.controlPlane.getProjectManifest(projectId);
+
+    // Parallelize manifest + sandbox token issuance
+    const [manifest, sandboxToken] = await Promise.all([
+      gatewayClient.controlPlane.getProjectManifest(projectId),
+      gatewayClient.controlPlane.issueSandboxToken(projectId),
+    ]);
+
     const workspace = await workspaceService.ensureWorkspace(projectId, manifest.projectSlug, {
       userId: session.userId,
       email: session.email,
       projectName: manifest.projectName,
     });
-    const files = await store.listWorkspaceFiles(workspace.id);
-    const schemas = await store.listEntitySchemas(projectId);
-    const recordCounts = await store.countSandboxRecordsByCollection(projectId);
-    const tokens = await store.listMcpTokens(projectId);
-    const previewErrors = await store.listPreviewErrors(projectId, true);
-    const entitlement = await store.getOrCreateEntitlement(projectId, session.userId);
-    const sandboxToken = await gatewayClient.controlPlane.issueSandboxToken(projectId);
+
+    // Parallelize all 6 independent Supabase queries (1 RTT instead of 6!)
+    const [files, schemas, recordCounts, tokens, previewErrors, entitlement] = await Promise.all([
+      store.listWorkspaceFiles(workspace.id),
+      store.listEntitySchemas(projectId),
+      store.countSandboxRecordsByCollection(projectId),
+      store.listMcpTokens(projectId),
+      store.listPreviewErrors(projectId, true),
+      store.getOrCreateEntitlement(projectId, session.userId),
+    ]);
     const blueprint = normalizeBlueprint(workspace.module_blueprint);
     const isGenericFallbackName = manifest.projectName.startsWith('Studio Project (');
     const resolvedManifest = {

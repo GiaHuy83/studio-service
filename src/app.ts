@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
+import { compress } from 'hono/compress';
 import { cors } from 'hono/cors';
 import type { CacheClient } from './cache/redis.js';
 import type { ApiGatewayClient } from './clients/apiGatewayClient.js';
@@ -42,6 +43,15 @@ export function createStudioApp(deps: {
   const orchestrator = new ExportOrchestrator(deps.store, deps.gatewayClient, sseHub, deps.env);
 
   const app = new Hono();
+
+  // Gzip/Deflate compression for API & static assets (skip SSE /events streams)
+  const gzip = compress();
+  app.use('*', async (c, next) => {
+    if (c.req.path.endsWith('/events')) {
+      return next();
+    }
+    return gzip(c, next);
+  });
 
   // Global HTTP Security Headers
   app.use('*', async (c, next) => {
@@ -137,17 +147,24 @@ export function createStudioApp(deps: {
     }),
   );
 
-  // Serve built Studio Web UI (/web/dist) in single-container Render/Docker deployments
+  // Serve built Studio Web UI (/web/dist) with immutable asset caching & RAM-cached index.html
   const webDistDir = path.resolve(process.cwd(), 'web', 'dist');
   if (fs.existsSync(webDistDir)) {
+    const indexHtmlPath = path.join(webDistDir, 'index.html');
+    const cachedIndexHtml = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : null;
+
+    app.use('/assets/*', async (c, next) => {
+      await next();
+      c.header('Cache-Control', 'public, max-age=31536000, immutable');
+    });
     app.use('/assets/*', serveStatic({ root: './web/dist' }));
     app.get('*', async (c, next) => {
       if (c.req.path.startsWith('/api/') || c.req.path.startsWith('/mcp/') || c.req.path === '/health') {
         return next();
       }
-      const indexHtml = path.join(webDistDir, 'index.html');
-      if (fs.existsSync(indexHtml)) {
-        return c.html(fs.readFileSync(indexHtml, 'utf8'));
+      if (cachedIndexHtml) {
+        c.header('Cache-Control', 'no-cache');
+        return c.html(cachedIndexHtml);
       }
       return next();
     });
