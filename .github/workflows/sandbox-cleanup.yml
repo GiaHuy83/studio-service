@@ -1,0 +1,41 @@
+name: Daily Expired Sandbox Cleanup
+
+on:
+  schedule:
+    # Runs once per day at 03:00 UTC (~10:00 VN) to purge expired (>48h) sandbox records.
+    # Render Free spins down automatically after 15m idle (~7.5h/month total, 100% free).
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    name: Purge Expired Sandbox Records
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Call POST /api/v1/internal/cleanup-expired
+        env:
+          STUDIO_PUBLIC_URL: ${{ vars.STUDIO_PUBLIC_URL || 'https://studio-service-1tuv.onrender.com' }}
+          STUDIO_ADMIN_SECRET: ${{ secrets.STUDIO_ADMIN_SECRET }}
+        run: |
+          if [ -z "$STUDIO_ADMIN_SECRET" ]; then
+            echo "STUDIO_ADMIN_SECRET secret is not set in GitHub Actions; skipping cleanup."
+            exit 0
+          fi
+
+          URL="${STUDIO_PUBLIC_URL%/}/api/v1/internal/cleanup-expired"
+          echo "Triggering expired sandbox cleanup at $URL ..."
+          HTTP_CODE=$(curl -sS -o /tmp/cleanup.json -w '%{http_code}' \
+            --max-time 60 \
+            -X POST "$URL" \
+            -H "X-Studio-Admin-Secret: $STUDIO_ADMIN_SECRET")
+
+          echo "HTTP $HTTP_CODE"
+          cat /tmp/cleanup.json || true
+          echo ""
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            exit 1
+          fi
