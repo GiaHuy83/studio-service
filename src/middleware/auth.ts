@@ -10,7 +10,14 @@ export type StudioAuthEnv = {
 
 function extractBearer(c: Context): string {
   const authHdr = c.req.header('Authorization') ?? '';
-  return authHdr.startsWith('Bearer ') ? authHdr.slice(7).trim() : (c.req.query('token') ?? '').trim();
+  if (authHdr.startsWith('Bearer ')) {
+    return authHdr.slice(7).trim();
+  }
+  // Query token fallback is strictly limited to SSE EventSource connections
+  if (c.req.method === 'GET' && c.req.path.endsWith('/events')) {
+    return (c.req.query('token') ?? '').trim();
+  }
+  return '';
 }
 
 /**

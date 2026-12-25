@@ -68,7 +68,19 @@ export function createOAuthRouter(deps: OAuthRouterDeps): Hono {
     });
   });
 
+  const checkOAuthRate = async (c: { req: { header: (name: string) => string | undefined } }): Promise<boolean> => {
+    const ip =
+      c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
+      c.req.header('cf-connecting-ip') ||
+      'unknown';
+    const hits = await cache.incrWithTtl(`oauth:ip:${ip}`, 60);
+    return hits <= 30;
+  };
+
   app.get('/auth/login/:provider', async (c) => {
+    if (!(await checkOAuthRate(c))) {
+      return c.json({ error: 'Too many authentication attempts. Please try again later.' }, 429);
+    }
     const provider = c.req.param('provider').toLowerCase();
     const connectorId =
       provider === 'google'
@@ -82,12 +94,13 @@ export function createOAuthRouter(deps: OAuthRouterDeps): Hono {
     }
 
     const projectId = (c.req.query('projectId') ?? '').trim();
+    const jti = base64Url(crypto.randomBytes(16));
     const codeVerifier = base64Url(crypto.randomBytes(32));
     const codeChallenge = base64Url(crypto.createHash('sha256').update(codeVerifier).digest());
 
     // Stateless AES-256-GCM sealed state: survives Render restarts & multi-instance without Redis
     const state = sealState(
-      { codeVerifier, projectId, provider, exp: Date.now() + 10 * 60 * 1000 },
+      { jti, codeVerifier, projectId, provider, exp: Date.now() + 10 * 60 * 1000 },
       env.TOKEN_HASH_PEPPER,
     );
 
@@ -105,6 +118,9 @@ export function createOAuthRouter(deps: OAuthRouterDeps): Hono {
   });
 
   app.get('/auth/callback', async (c) => {
+    if (!(await checkOAuthRate(c))) {
+      return c.json({ error: 'Too many authentication attempts. Please try again later.' }, 429);
+    }
     const error = c.req.query('error');
     const errorDesc = c.req.query('error_description');
     if (error) {
@@ -119,13 +135,21 @@ export function createOAuthRouter(deps: OAuthRouterDeps): Hono {
       return c.redirect(`${env.PUBLIC_STUDIO_URL}/#${hash}`, 302);
     }
 
-    const saved = unsealState<{ codeVerifier: string; projectId: string; provider: string; exp: number }>(
+    const saved = unsealState<{ jti?: string; codeVerifier: string; projectId: string; provider: string; exp: number }>(
       state,
       env.TOKEN_HASH_PEPPER,
     );
     if (!saved || Date.now() > saved.exp) {
       const hash = new URLSearchParams({ auth_error: 'OAuth state expired or invalid. Please try signing in again.' }).toString();
       return c.redirect(`${env.PUBLIC_STUDIO_URL}/#${hash}`, 302);
+    }
+    if (saved.jti) {
+      const usedKey = `oauth:used:${saved.jti}`;
+      if (await cache.get(usedKey)) {
+        const hash = new URLSearchParams({ auth_error: 'OAuth state already consumed. Please sign in again.' }).toString();
+        return c.redirect(`${env.PUBLIC_STUDIO_URL}/#${hash}`, 302);
+      }
+      await cache.set(usedKey, '1', 600);
     }
 
     const form = new URLSearchParams({

@@ -33,7 +33,19 @@ export class MemoryCache implements CacheClient {
     return hit.value;
   }
 
+  private sweepExpiredIfNeeded() {
+    if (this.store.size <= 1000 && this.counters.size <= 1000) return;
+    const now = Date.now();
+    for (const [k, v] of this.store) {
+      if (now > v.expiresAt) this.store.delete(k);
+    }
+    for (const [k, v] of this.counters) {
+      if (now > v.expiresAt) this.counters.delete(k);
+    }
+  }
+
   async set(key: string, value: string, ttlSeconds: number): Promise<void> {
+    this.sweepExpiredIfNeeded();
     this.store.set(this.k(key), { value, expiresAt: Date.now() + ttlSeconds * 1000 });
   }
 
@@ -42,6 +54,7 @@ export class MemoryCache implements CacheClient {
   }
 
   async incrWithTtl(key: string, windowSeconds: number): Promise<number> {
+    this.sweepExpiredIfNeeded();
     const full = this.k(key);
     const now = Date.now();
     const cur = this.counters.get(full);

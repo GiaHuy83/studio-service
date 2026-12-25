@@ -29,7 +29,7 @@ export interface ExportRequest {
 
 export class ExportOrchestrator {
   private readonly generators = new Map<string, BackendGenerator>();
-  private readonly localArchiveCache = new Map<string, Buffer>();
+  private readonly localArchiveCache = new Map<string, { buf: Buffer; expiresAt: number }>();
 
   constructor(
     private readonly store: StudioStore,
@@ -51,7 +51,164 @@ export class ExportOrchestrator {
   }
 
   getLocalArchive(jobId: string): Buffer | undefined {
-    return this.localArchiveCache.get(jobId);
+    const hit = this.localArchiveCache.get(jobId);
+    if (!hit) return undefined;
+    if (Date.now() > hit.expiresAt) {
+      this.localArchiveCache.delete(jobId);
+      return undefined;
+    }
+    return hit.buf;
+  }
+
+  clearLocalArchiveCache(): void {
+    this.localArchiveCache.clear();
+  }
+
+  private cacheLocalArchive(jobId: string, buf: Buffer): void {
+    if (this.localArchiveCache.size >= 10) {
+      const oldestKey = this.localArchiveCache.keys().next().value;
+      if (oldestKey) this.localArchiveCache.delete(oldestKey);
+    }
+    this.localArchiveCache.set(jobId, { buf, expiresAt: Date.now() + 15 * 60 * 1000 });
+  }
+
+  private async assembleArchiveFiles(req: {
+    projectId: string;
+    targetBackendLang: string;
+    docLocale?: 'en' | 'vi';
+    includeSeedSql?: boolean;
+  }): Promise<{ archiveFiles: GeneratedFile[]; projectSlug: string }> {
+    const generator = this.generators.get(req.targetBackendLang);
+    if (!generator) {
+      throw new Error(`Unsupported target_backend_lang: ${req.targetBackendLang}`);
+    }
+    const locale = req.docLocale === 'vi' ? 'vi' : 'en';
+    const rawManifest = await this.gatewayClient.controlPlane.getProjectManifest(req.projectId);
+    const ws = await this.store.getWorkspaceByProject(req.projectId);
+    const blueprint = normalizeBlueprint(ws?.module_blueprint);
+    const hasCustomBlueprint = Boolean(ws?.module_blueprint && Object.keys(ws.module_blueprint).length > 0);
+    const manifest = hasCustomBlueprint
+      ? { ...rawManifest, enabledModules: blueprintToEnabledModules(blueprint) }
+      : rawManifest;
+    const wsFiles = ws ? await this.store.listWorkspaceFiles(ws.id) : [];
+    const schemas = await this.store.listEntitySchemas(req.projectId);
+
+    const seedRecords: Record<string, SandboxRecord[]> = {};
+    if (req.includeSeedSql) {
+      for (const s of schemas) {
+        const paged = await this.store.querySandboxRecords(
+          req.projectId,
+          s.collection_name,
+          { q: '', filters: [], sorts: [], page: 1, limit: 100 },
+          s,
+        );
+        seedRecords[s.collection_name] = paged.items;
+      }
+    }
+
+    const archiveFiles: GeneratedFile[] = [];
+    const addedPaths = new Set<string>();
+    for (const f of wsFiles) {
+      if (f.path.startsWith('/backend/') || f.path.startsWith('/infra/')) continue;
+      const cleanContent = f.content
+        .replaceAll(this.env.PUBLIC_STUDIO_URL, '${import.meta.env.VITE_API_BASE_URL}')
+        .replace(/\bsbx_[a-zA-Z0-9_-]{12,}\b/g, 'YOUR_SANDBOX_TOKEN');
+      const stripped = f.path.replace(/^\/+/, '');
+      const targetPath = stripped.startsWith('frontend/') ? stripped : `frontend/${stripped}`;
+      archiveFiles.push({ path: targetPath, content: cleanContent });
+      addedPaths.add(targetPath);
+    }
+    if (!addedPaths.has('frontend/.env.example')) {
+      archiveFiles.push({
+        path: 'frontend/.env.example',
+        content: 'VITE_API_BASE_URL=http://localhost:8080/api/app\nVITE_API_GATEWAY_URL=http://localhost:8080\n',
+      });
+    }
+    if (!addedPaths.has('frontend/src/config/modules.ts')) {
+      archiveFiles.push({
+        path: 'frontend/src/config/modules.ts',
+        content: `// Generated from Core Studio Module Blueprint\nexport const MODULE_BLUEPRINT = ${JSON.stringify(blueprint, null, 2)} as const;\n`,
+      });
+    }
+    if (!addedPaths.has('frontend/src/lib/apiClient.ts')) {
+      archiveFiles.push({
+        path: 'frontend/src/lib/apiClient.ts',
+        content: `export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api/app';\nexport const API_GATEWAY_URL = import.meta.env.VITE_API_GATEWAY_URL || 'http://localhost:8080';\n\nexport async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {\n  const res = await fetch(\`\${API_BASE_URL}\${path}\`, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) } });\n  if (!res.ok) throw new Error(\`HTTP \${res.status}\`);\n  return res.json() as Promise<T>;\n}\n`,
+      });
+    }
+    if (!wsFiles.some((f) => f.path === '/package.json')) {
+      archiveFiles.push({
+        path: 'frontend/package.json',
+        content: JSON.stringify(
+          {
+            name: `${manifest.projectSlug}-frontend`,
+            private: true,
+            type: 'module',
+            scripts: { dev: 'vite', build: 'vite build' },
+            dependencies: { react: '^18.3.1', 'react-dom': '^18.3.1', ...(ws?.dependencies_json ?? {}) },
+            devDependencies: { vite: '^6.0.0', '@vitejs/plugin-react': '^4.3.4', typescript: '^5.7.3' },
+          },
+          null,
+          2,
+        ),
+      });
+    }
+
+    archiveFiles.push(
+      ...generator.generate({
+        manifest,
+        schemas,
+        seedRecords,
+        includeSeedSql: Boolean(req.includeSeedSql),
+      }),
+    );
+
+    const compose = generateComposeBundle(manifest);
+    archiveFiles.push({ path: 'docker-compose.yml', content: compose.dockerComposeYml });
+    archiveFiles.push({ path: 'gateway/Caddyfile', content: compose.caddyfile });
+    archiveFiles.push({ path: '.env.example', content: compose.envExample });
+
+    const dict = locale === 'vi' ? viDict : enDict;
+    const enabledList = manifest.enabledModules
+      .filter((m) => m.enabled)
+      .map((m) => `- **${m.name}** (${m.basePath}${m.provider ? ` — ${m.provider}` : ''})`)
+      .join('\n');
+    archiveFiles.push({
+      path: 'README.md',
+      content: `# ${manifest.projectName} — ${dict.readmeTitle}\n\n${dict.readmeIntro}\n\n## ${dict.enabledModulesHeading}\n${enabledList || '- None'}\n\n## ${dict.quickStartHeading}\n1. ${dict.stepEnv}\n2. ${dict.stepMigrate}\n3. ${dict.stepDocker}\n`,
+    });
+    const assemblyGuide = buildAssemblyGuide(blueprint);
+    const consolesSection =
+      assemblyGuide.admin_consoles_after_export.length > 0
+        ? `\n## ${locale === 'vi' ? 'Cổng quản trị dịch vụ (Nhập Client ID / Secret & API Keys)' : 'Service Admin Consoles (Enter Client ID / Secret & API Keys)'}\n` +
+          assemblyGuide.admin_consoles_after_export
+            .map((c) => `- **${c.module}**: \`${c.local_url}\` — ${c.purpose}`)
+            .join('\n') +
+          '\n'
+        : '';
+    archiveFiles.push({
+      path: 'SETUP_CHECKLIST.md',
+      content: `# ${dict.checklistTitle}\n\n- [ ] ${dict.checklistSecrets}\n- [ ] ${dict.checklistWebhooks}\n- [ ] ${dict.checklistCors}\n${consolesSection}`,
+    });
+
+    return { archiveFiles, projectSlug: manifest.projectSlug };
+  }
+
+  /** Re-assembles a READY local export ZIP on demand (e.g. after Render Free spin-down). */
+  async rebuildLocalArchive(job: ExportJob): Promise<Buffer | null> {
+    if (job.status !== 'READY') return null;
+    const { archiveFiles } = await this.assembleArchiveFiles({
+      projectId: job.project_id,
+      targetBackendLang: job.target_backend_lang,
+      docLocale: job.doc_locale === 'vi' ? 'vi' : 'en',
+      includeSeedSql: true,
+    });
+    const tokens = await this.store.listMcpTokens(job.project_id);
+    const report = scanExportFiles(archiveFiles, this.env, tokens.map((t) => t.token_hash));
+    if (!report.passed) return null;
+    const zipBuffer = await createZipBuffer(archiveFiles);
+    this.cacheLocalArchive(job.id, zipBuffer);
+    return zipBuffer;
   }
 
   async runExport(req: ExportRequest): Promise<ExportJob> {
@@ -80,118 +237,7 @@ export class ExportOrchestrator {
     emitStatus('ASSEMBLING');
 
     try {
-      const rawManifest = await this.gatewayClient.controlPlane.getProjectManifest(req.projectId);
-      const ws = await this.store.getWorkspaceByProject(req.projectId);
-      const blueprint = normalizeBlueprint(ws?.module_blueprint);
-      const hasCustomBlueprint = Boolean(ws?.module_blueprint && Object.keys(ws.module_blueprint).length > 0);
-      const manifest = hasCustomBlueprint
-        ? { ...rawManifest, enabledModules: blueprintToEnabledModules(blueprint) }
-        : rawManifest;
-      const wsFiles = ws ? await this.store.listWorkspaceFiles(ws.id) : [];
-      const schemas = await this.store.listEntitySchemas(req.projectId);
-
-      const seedRecords: Record<string, SandboxRecord[]> = {};
-      if (req.includeSeedSql) {
-        for (const s of schemas) {
-          const paged = await this.store.querySandboxRecords(
-            req.projectId,
-            s.collection_name,
-            { q: '', filters: [], sorts: [], page: 1, limit: 100 },
-            s,
-          );
-          seedRecords[s.collection_name] = paged.items;
-        }
-      }
-
-      // Step A: Frontend files (rewrite sandbox URLs/tokens to clean env vars)
-      // Skip /backend/* and /infra/* from workspace_files because Steps B & C regenerate them cleanly for target_backend_lang.
-      const archiveFiles: GeneratedFile[] = [];
-      const addedPaths = new Set<string>();
-      for (const f of wsFiles) {
-        if (f.path.startsWith('/backend/') || f.path.startsWith('/infra/')) continue;
-        const cleanContent = f.content
-          .replaceAll(this.env.PUBLIC_STUDIO_URL, '${import.meta.env.VITE_API_BASE_URL}')
-          .replace(/\bsbx_[a-zA-Z0-9_-]{12,}\b/g, 'YOUR_SANDBOX_TOKEN');
-        const stripped = f.path.replace(/^\/+/, '');
-        const targetPath = stripped.startsWith('frontend/') ? stripped : `frontend/${stripped}`;
-        archiveFiles.push({ path: targetPath, content: cleanContent });
-        addedPaths.add(targetPath);
-      }
-      if (!addedPaths.has('frontend/.env.example')) {
-        archiveFiles.push({
-          path: 'frontend/.env.example',
-          content: 'VITE_API_BASE_URL=http://localhost:8080/api/app\nVITE_API_GATEWAY_URL=http://localhost:8080\n',
-        });
-      }
-      if (!addedPaths.has('frontend/src/config/modules.ts')) {
-        archiveFiles.push({
-          path: 'frontend/src/config/modules.ts',
-          content: `// Generated from Core Studio Module Blueprint\nexport const MODULE_BLUEPRINT = ${JSON.stringify(blueprint, null, 2)} as const;\n`,
-        });
-      }
-      if (!addedPaths.has('frontend/src/lib/apiClient.ts')) {
-        archiveFiles.push({
-          path: 'frontend/src/lib/apiClient.ts',
-          content: `export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api/app';\nexport const API_GATEWAY_URL = import.meta.env.VITE_API_GATEWAY_URL || 'http://localhost:8080';\n\nexport async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {\n  const res = await fetch(\`\${API_BASE_URL}\${path}\`, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) } });\n  if (!res.ok) throw new Error(\`HTTP \${res.status}\`);\n  return res.json() as Promise<T>;\n}\n`,
-        });
-      }
-      if (!wsFiles.some((f) => f.path === '/package.json')) {
-        archiveFiles.push({
-          path: 'frontend/package.json',
-          content: JSON.stringify(
-            {
-              name: `${manifest.projectSlug}-frontend`,
-              private: true,
-              type: 'module',
-              scripts: { dev: 'vite', build: 'vite build' },
-              dependencies: { react: '^18.3.1', 'react-dom': '^18.3.1', ...(ws?.dependencies_json ?? {}) },
-              devDependencies: { vite: '^6.0.0', '@vitejs/plugin-react': '^4.3.4', typescript: '^5.7.3' },
-            },
-            null,
-            2,
-          ),
-        });
-      }
-
-      // Step B: Backend boilerplate via Strategy Pattern
-      archiveFiles.push(
-        ...generator.generate({
-          manifest,
-          schemas,
-          seedRecords,
-          includeSeedSql: Boolean(req.includeSeedSql),
-        }),
-      );
-
-      // Step C: Dynamic docker-compose.yml, gateway/Caddyfile, and scrubbed .env.example
-      const compose = generateComposeBundle(manifest);
-      archiveFiles.push({ path: 'docker-compose.yml', content: compose.dockerComposeYml });
-      archiveFiles.push({ path: 'gateway/Caddyfile', content: compose.caddyfile });
-      archiveFiles.push({ path: '.env.example', content: compose.envExample });
-
-      // Step E: Localized README.md & SETUP_CHECKLIST.md
-      const dict = locale === 'vi' ? viDict : enDict;
-      const enabledList = manifest.enabledModules
-        .filter((m) => m.enabled)
-        .map((m) => `- **${m.name}** (${m.basePath}${m.provider ? ` — ${m.provider}` : ''})`)
-        .join('\n');
-      archiveFiles.push({
-        path: 'README.md',
-        content: `# ${manifest.projectName} — ${dict.readmeTitle}\n\n${dict.readmeIntro}\n\n## ${dict.enabledModulesHeading}\n${enabledList || '- None'}\n\n## ${dict.quickStartHeading}\n1. ${dict.stepEnv}\n2. ${dict.stepMigrate}\n3. ${dict.stepDocker}\n`,
-      });
-      const assemblyGuide = buildAssemblyGuide(blueprint);
-      const consolesSection =
-        assemblyGuide.admin_consoles_after_export.length > 0
-          ? `\n## ${locale === 'vi' ? 'Cổng quản trị dịch vụ (Nhập Client ID / Secret & API Keys)' : 'Service Admin Consoles (Enter Client ID / Secret & API Keys)'}\n` +
-            assemblyGuide.admin_consoles_after_export
-              .map((c) => `- **${c.module}**: \`${c.local_url}\` — ${c.purpose}`)
-              .join('\n') +
-            '\n'
-          : '';
-      archiveFiles.push({
-        path: 'SETUP_CHECKLIST.md',
-        content: `# ${dict.checklistTitle}\n\n- [ ] ${dict.checklistSecrets}\n- [ ] ${dict.checklistWebhooks}\n- [ ] ${dict.checklistCors}\n${consolesSection}`,
-      });
+      const { archiveFiles, projectSlug } = await this.assembleArchiveFiles(req);
 
       // Step D: Mandatory Hard-Fail SecretScrubber over EVERY file
       await this.store.updateExportJob(job.id, { status: 'SCRUBBING' });
@@ -222,7 +268,7 @@ export class ExportOrchestrator {
       emitStatus('UPLOADING');
 
       const zipBuffer = await createZipBuffer(archiveFiles);
-      const fileName = `${manifest.projectSlug}-${req.targetBackendLang}-${job.id.slice(0, 8)}.zip`;
+      const fileName = `${projectSlug}-${req.targetBackendLang}-${job.id.slice(0, 8)}.zip`;
 
       let fileServiceId = `local:${job.id}`;
       try {
@@ -230,7 +276,7 @@ export class ExportOrchestrator {
         fileServiceId = uploaded.fileId;
       } catch {
         // Standalone fallback when external File Service isn't running locally
-        this.localArchiveCache.set(job.id, zipBuffer);
+        this.cacheLocalArchive(job.id, zipBuffer);
       }
 
       const readyJob = await this.store.updateExportJob(job.id, {

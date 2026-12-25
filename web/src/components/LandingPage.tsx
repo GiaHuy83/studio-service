@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, ArrowUpRight, Check, Terminal, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, Menu, Terminal, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Locale } from '../i18n';
 
@@ -69,6 +69,7 @@ export function LandingPage({
   const isVi = locale === 'vi';
   const [darkIdx, setDarkIdx] = useState(1); // Highlight "Code" by default like the reference
   const [loginOpen, setLoginOpen] = useState(Boolean(authError));
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   useEffect(() => {
     const t = setInterval(() => setDarkIdx((i) => (i + 1) % DARK_MODES.length), 4500);
@@ -139,12 +140,37 @@ export function LandingPage({
             <button
               type="button"
               onClick={() => setLoginOpen(true)}
-              className="bg-[#E10613] px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-[#c10510]"
+              className="bg-[#E10613] px-3 sm:px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-[#c10510]"
             >
               {isVi ? 'Mở Studio' : 'Start Building'}
             </button>
+
+            <button
+              type="button"
+              aria-label="Toggle navigation menu"
+              onClick={() => setMobileNavOpen((v) => !v)}
+              className="inline-flex items-center justify-center border border-neutral-200 p-1.5 text-[#0a0a0b] md:hidden"
+            >
+              {mobileNavOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
           </div>
         </div>
+        {mobileNavOpen && (
+          <nav className="flex flex-col gap-2 border-t border-neutral-200 bg-white px-6 py-3 text-xs font-medium text-neutral-700 md:hidden">
+            <a href="#systems" onClick={() => setMobileNavOpen(false)} className="py-1 hover:text-[#0a0a0b]">
+              {isVi ? 'Hệ thống' : 'Systems'}
+            </a>
+            <a href="#architecture" onClick={() => setMobileNavOpen(false)} className="py-1 hover:text-[#0a0a0b]">
+              {isVi ? 'Kiến trúc' : 'Architecture'}
+            </a>
+            <a href="#intelligence" onClick={() => setMobileNavOpen(false)} className="py-1 hover:text-[#0a0a0b]">
+              {isVi ? 'Nền tảng' : 'Platform'}
+            </a>
+            <a href="#ecosystem" onClick={() => setMobileNavOpen(false)} className="py-1 hover:text-[#0a0a0b]">
+              {isVi ? 'Modules' : 'Modules'}
+            </a>
+          </nav>
+        )}
       </header>
 
       {/* 2. HERO SECTION (Slide 4: "Build intelligence at the core.") */}
@@ -155,7 +181,7 @@ export function LandingPage({
           </div>
         )}
 
-        <div className="mx-auto grid max-w-7xl grid-cols-1 gap-10 px-6 pb-16 pt-16 lg:grid-cols-12 lg:items-end lg:pt-24">
+        <div className="mx-auto grid max-w-7xl grid-cols-1 gap-8 sm:gap-10 px-4 sm:px-6 pb-12 sm:pb-16 pt-10 sm:pt-16 lg:grid-cols-12 lg:items-end lg:pt-24">
           <div className="lg:col-span-7">
             <motion.div
               initial={{ opacity: 0, y: 12 }}
@@ -171,7 +197,7 @@ export function LandingPage({
               initial={{ opacity: 0, y: 26 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
-              className="text-5xl font-bold tracking-[-0.04em] text-[#0a0a0b] sm:text-7xl lg:text-[82px] lg:leading-[0.98]"
+              className="text-4xl font-bold tracking-[-0.04em] text-[#0a0a0b] sm:text-7xl lg:text-[82px] lg:leading-[0.98]"
             >
               {isVi ? (
                 <>
@@ -417,7 +443,7 @@ export function LandingPage({
                     className="group block w-full text-left"
                   >
                     <div
-                      className={`text-5xl font-bold tracking-[-0.04em] transition duration-300 sm:text-7xl ${
+                      className={`text-4xl font-bold tracking-[-0.04em] transition duration-300 sm:text-7xl ${
                         active ? 'text-white' : 'text-neutral-700 hover:text-neutral-400'
                       }`}
                     >

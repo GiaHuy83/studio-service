@@ -306,4 +306,33 @@ export class StudioApiClient {
     const data = await res.json();
     return { status: res.status, data };
   }
+
+  async downloadExport(downloadEndpoint: string): Promise<void> {
+    const res = await fetch(`${this.baseUrl}${downloadEndpoint}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) {
+      throw new Error(`Download failed (${res.status})`);
+    }
+    const contentType = res.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) {
+      const data = (await res.json()) as { download_url?: string };
+      if (data.download_url) {
+        window.open(data.download_url, '_blank', 'noopener,noreferrer');
+        return;
+      }
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get('content-disposition') ?? '';
+    const match = /filename="?([^"]+)"?/i.exec(disposition);
+    const filename = match?.[1] ?? 'studio-export.zip';
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
 }

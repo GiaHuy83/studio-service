@@ -158,7 +158,7 @@ export function McpConnectPanel({ locale, tokens, modules, blueprint, snippets, 
             {tokens
               .filter((tk) => !tk.revoked_at)
               .map((tk) => (
-                <div key={tk.id} className="flex items-center justify-between px-3.5 py-2.5">
+                <div key={tk.id} className="flex flex-col gap-2 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <div className="text-xs font-semibold text-[#0a0a0b]">{tk.name}</div>
                     <div className="font-mono text-[11px] text-neutral-500">

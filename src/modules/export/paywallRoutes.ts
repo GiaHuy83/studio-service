@@ -253,7 +253,7 @@ export function createPaywallRouter(deps: PaywallRouterDeps): Hono<StudioAuthEnv
     });
 
     if (job.file_service_id.startsWith('local:')) {
-      const buf = orchestrator.getLocalArchive(job.id);
+      const buf = orchestrator.getLocalArchive(job.id) ?? (await orchestrator.rebuildLocalArchive(job));
       if (!buf) return c.json({ error: 'Archive expired' }, 410);
       return new Response(new Uint8Array(buf), {
         headers: {

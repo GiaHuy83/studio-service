@@ -1,12 +1,15 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { StudioApiClient, type StudioStateResponse, type UserProjectSummary } from './api/studioApi';
-import { LandingPage } from './components/LandingPage';
 import { McpConnectPanel } from './components/McpConnectPanel';
 import { ModuleAssemblyPanel } from './components/ModuleAssemblyPanel';
 import { StudioHeader } from './components/StudioHeader';
 import { StudioLoader } from './components/StudioLoader';
 import { useStudioEvents } from './hooks/useStudioEvents';
 import { getDict, type Locale } from './i18n';
+
+const LandingPage = lazy(() =>
+  import('./components/LandingPage').then((m) => ({ default: m.LandingPage })),
+);
 
 const LivePreviewPane = lazy(() =>
   import('./components/LivePreviewPane').then((m) => ({ default: m.LivePreviewPane })),
@@ -150,20 +153,22 @@ export function App() {
 
   if (!authToken || (error && !studio)) {
     return (
-      <LandingPage
-        locale={locale}
-        onLocaleChange={setLocale}
-        apiBase={apiBase}
-        defaultProjectId={projectId}
-        authError={error}
-        onTokenLogin={(pid, tok) => {
-          sessionStorage.setItem('studio_project_id', pid);
-          sessionStorage.setItem('studio_auth_token', tok);
-          setError(null);
-          setProjectId(pid);
-          setAuthToken(tok);
-        }}
-      />
+      <Suspense fallback={<StudioLoader locale={locale} onCancel={handleSignOut} />}>
+        <LandingPage
+          locale={locale}
+          onLocaleChange={setLocale}
+          apiBase={apiBase}
+          defaultProjectId={projectId}
+          authError={error}
+          onTokenLogin={(pid, tok) => {
+            sessionStorage.setItem('studio_project_id', pid);
+            sessionStorage.setItem('studio_auth_token', tok);
+            setError(null);
+            setProjectId(pid);
+            setAuthToken(tok);
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -370,11 +375,14 @@ export function App() {
               const { status, data } = await api.triggerExport(projectId, opts);
               if (status === 200 && data.download_endpoint) {
                 setExportStatus('READY');
-                setDownloadUrl(`${apiBase}${data.download_endpoint}?token=${encodeURIComponent(authToken)}`);
+                setDownloadUrl(data.download_endpoint);
                 await loadStudio();
               } else {
                 setExportStatus('FAILED');
               }
+            }}
+            onDownload={async (endpoint) => {
+              await api.downloadExport(endpoint);
             }}
           />
         </Suspense>

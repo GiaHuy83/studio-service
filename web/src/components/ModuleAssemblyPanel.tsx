@@ -80,7 +80,7 @@ export function ModuleAssemblyPanel({ locale, blueprint, onSave }: Props) {
 
       {/* 01 · Authentication */}
       <div className="border border-neutral-200 bg-white p-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="text-xs font-bold text-[#0a0a0b]">01 · {isVi ? 'Đăng nhập & Tài khoản' : 'Authentication'}</div>
             <div className="text-xs text-neutral-500">
@@ -124,7 +124,7 @@ export function ModuleAssemblyPanel({ locale, blueprint, onSave }: Props) {
 
       {/* 02 · Payments */}
       <div className="border border-neutral-200 bg-white p-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="text-xs font-bold text-[#0a0a0b]">02 · {isVi ? 'Thanh toán' : 'Payments'}</div>
             <div className="text-xs text-neutral-500">
@@ -161,7 +161,7 @@ export function ModuleAssemblyPanel({ locale, blueprint, onSave }: Props) {
 
       {/* 03 · Notifications */}
       <div className="border border-neutral-200 bg-white p-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="text-xs font-bold text-[#0a0a0b]">03 · {isVi ? 'Thông báo' : 'Notifications'}</div>
             <div className="text-xs text-neutral-500">
@@ -206,7 +206,7 @@ export function ModuleAssemblyPanel({ locale, blueprint, onSave }: Props) {
       {/* 04 – 07 Grid */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="border border-neutral-200 bg-white p-3.5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <span className="text-xs font-bold text-[#0a0a0b]">04 · {isVi ? 'Lưu trữ tệp' : 'File Storage'}</span>
             <input
               type="checkbox"
@@ -232,7 +232,7 @@ export function ModuleAssemblyPanel({ locale, blueprint, onSave }: Props) {
         </div>
 
         <div className="border border-neutral-200 bg-white p-3.5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <span className="text-xs font-bold text-[#0a0a0b]">05 · {isVi ? 'Trợ lý AI' : 'AI Assistant'}</span>
             <input
               type="checkbox"

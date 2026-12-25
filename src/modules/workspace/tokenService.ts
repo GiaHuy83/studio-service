@@ -70,7 +70,22 @@ export class TokenService {
       return { valid: false, status: 401, reason: 'Invalid or missing MCP bearer token' };
     }
     const candidateHash = this.hashToken(plaintext);
-    const record = await this.store.findMcpTokenByHash(candidateHash);
+    const cacheKey = `mcp_tok:${candidateHash}`;
+    let record: McpTokenRecord | null = null;
+    const cachedJson = await this.cache.get(cacheKey);
+    if (cachedJson) {
+      try {
+        record = JSON.parse(cachedJson) as McpTokenRecord;
+      } catch {
+        record = null;
+      }
+    }
+    if (!record) {
+      record = await this.store.findMcpTokenByHash(candidateHash);
+      if (record && !record.revoked_at) {
+        await this.cache.set(cacheKey, JSON.stringify(record), 30);
+      }
+    }
     if (!record) {
       return { valid: false, status: 401, reason: 'Unknown MCP token' };
     }
@@ -81,7 +96,7 @@ export class TokenService {
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
       return { valid: false, status: 401, reason: 'Invalid MCP token' };
     }
-    if (record.revoked_at) {
+    if (record.revoked_at || (await this.cache.get(`mcp_revoked:${record.id}`))) {
       return { valid: false, status: 401, reason: 'MCP token has been revoked' };
     }
     if (record.expires_at && new Date(record.expires_at).getTime() <= Date.now()) {
@@ -105,6 +120,7 @@ export class TokenService {
   async revokeToken(projectId: string, tokenId: string, actor: string): Promise<boolean> {
     const ok = await this.store.revokeMcpToken(projectId, tokenId);
     if (ok) {
+      await this.cache.set(`mcp_revoked:${tokenId}`, '1', 120);
       await this.store.appendAuditLog({
         project_id: projectId,
         actor,

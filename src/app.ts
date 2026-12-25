@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { compress } from 'hono/compress';
 import { cors } from 'hono/cors';
 import type { CacheClient } from './cache/redis.js';
@@ -60,7 +61,18 @@ export function createStudioApp(deps: {
     c.header('X-Frame-Options', 'DENY');
     c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (deps.env.NODE_ENV === 'production') {
+      c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
   });
+
+  // Request size limit (2MB) on API & MCP routes to prevent memory exhaustion on 512MB instances
+  const payloadLimit = bodyLimit({
+    maxSize: 2 * 1024 * 1024,
+    onError: (c) => c.json({ error: 'Payload too large (max 2MB)' }, 413),
+  });
+  app.use('/api/*', payloadLimit);
+  app.use('/mcp/*', payloadLimit);
 
   // Unified CORS:
   // - `/api/v1/sandbox/*` allows `*` so Sandpack preview iframes (*.csb.app / codesandbox.io) can call Sandbox CRUD with `sbx_...` token
@@ -164,6 +176,10 @@ export function createStudioApp(deps: {
       }
       if (cachedIndexHtml) {
         c.header('Cache-Control', 'no-cache');
+        c.header(
+          'Content-Security-Policy',
+          "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.codesandbox.io https://*.sandpack.io; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; frame-src 'self' https://*.codesandbox.io https://*.sandpack.io blob:;",
+        );
         return c.html(cachedIndexHtml);
       }
       return next();

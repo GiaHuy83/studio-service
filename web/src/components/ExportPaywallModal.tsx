@@ -17,6 +17,7 @@ interface Props {
   onClose: () => void;
   onCheckout: () => Promise<{ order_id?: string; checkout_url?: string; qr_data?: string; already_unlocked?: boolean }>;
   onExport: (opts: { target_backend_lang: string; doc_locale: 'en' | 'vi'; include_seed_sql: boolean }) => Promise<void>;
+  onDownload: (downloadEndpoint: string) => Promise<void>;
 }
 
 export function ExportPaywallModal({
@@ -31,6 +32,7 @@ export function ExportPaywallModal({
   onClose,
   onCheckout,
   onExport,
+  onDownload,
 }: Props) {
   const t = getDict(locale);
   const [docLocale, setDocLocale] = useState<'en' | 'vi'>(locale);
@@ -250,17 +252,27 @@ export function ExportPaywallModal({
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 {downloadUrl && (
-                  <a
-                    href={downloadUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-1.5 bg-[#E10613] px-4 py-2 text-xs font-bold text-white hover:bg-[#c10510]"
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setActionError(null);
+                      try {
+                        await onDownload(downloadUrl);
+                      } catch (err) {
+                        setActionError(err instanceof Error ? err.message : 'Download failed');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 bg-[#E10613] px-4 py-2 text-xs font-bold text-white hover:bg-[#c10510] disabled:opacity-50"
                   >
                     <Download className="h-3.5 w-3.5" />
                     {t.exportModal.downloadZip}
-                  </a>
+                  </button>
                 )}
                 <button
                   type="button"
