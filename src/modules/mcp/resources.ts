@@ -60,6 +60,10 @@ export function registerStudioMcpResources(server: McpServer, deps: McpToolDeps)
         '',
         '## 3. Calling Core Services (Auth, Payment, File, Notification, AI Chatbot, Search, Geo)',
         'Always call through `import.meta.env.VITE_API_GATEWAY_URL` with `Authorization: Bearer ${import.meta.env.VITE_SANDBOX_TOKEN}`. NEVER hardcode `sk_live_...` keys.',
+        '',
+        '## 4. Document Permissions (RBAC) for AI Assistant / Knowledge Base',
+        '- Always inspect document sensitivity and include an Access Permission selector (`allowed_roles`) when uploading or editing documents (`PATCH /api/chat/api/v1/documents/{id}/permissions`).',
+        '- Always query `/api/chat/api/v1/rag/query` using the authenticated user role (`caller_roles` or a backend-minted `rscope_...` token from `/api/chat/api/v1/auth/scope-token`) so restricted documents are never leaked.',
       ].join('\n');
       return {
         contents: [{ uri: uri.href, mimeType: 'text/markdown', text: guide }],

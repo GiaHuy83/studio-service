@@ -190,10 +190,13 @@ export function blueprintToEnabledModules(bp: ModuleBlueprint): ModuleManifestSu
       enabled: true,
       provider: bp.chatbot.llm_providers.join(','),
       basePath: '/api/chat',
-      summary: `AI RAG Chatbot (${bp.chatbot.llm_providers.join(', ')}) + Doc Ingestion`,
+      summary: `AI RAG Chatbot (${bp.chatbot.llm_providers.join(', ')}) + Doc Ingestion + RBAC`,
       endpoints: [
-        'POST /api/chat/api/v1/documents (upload & chunk)',
-        'POST /api/chat/api/v1/chat (RAG query)',
+        'POST /api/chat/api/v1/documents (ingest with allowed_roles)',
+        'POST /api/chat/api/v1/documents/upload (PDF/Image OCR upload with allowed_roles)',
+        'PATCH /api/chat/api/v1/documents/{id}/permissions (update document allowed_roles)',
+        'POST /api/chat/api/v1/auth/scope-token (mint role-locked rscope_ token)',
+        'POST /api/chat/api/v1/rag/query (RAG query with caller_roles & web_search_mode)',
       ],
     });
   }
@@ -373,15 +376,16 @@ export function buildAssemblyGuide(bp: ModuleBlueprint): {
   if (bp.chatbot.enabled) {
     requiredPages.push({
       page: 'AI Assistant',
-      purpose: 'Floating or dedicated AI Assistant chat with document upload (.txt/.md) so users can ask questions against uploaded knowledge.',
+      purpose: 'Floating or dedicated AI Assistant chat with document upload (.pdf/.png/.md/.txt), Access Permission selector (Who can ask), and optional Live Web toggle.',
     });
     steps.push(
-      `AI ASSISTANT ENABLED: Include an interactive AI Assistant chat + document upload wired to \`/api/chat/api/v1/documents\` and \`/api/chat/api/v1/chat\`.`,
+      `AI ASSISTANT ENABLED: Include an interactive AI Assistant chat + document upload wired to \`/api/chat/api/v1/documents\`, \`/api/chat/api/v1/documents/upload\`, and \`/api/chat/api/v1/rag/query\`, with an optional "Include Web Results" toggle (\`web_search_mode\`).`,
+      `CRITICAL DOCUMENT PERMISSION (RBAC) RULE: Whenever users upload or manage documents, provide a simple Access Permission picker (e.g. "Everyone", "Customers", "Staff", "Managers" — no technical jargon) wired to \`allowed_roles\` and \`PATCH /api/chat/api/v1/documents/{id}/permissions\`. When querying or browsing documents, ALWAYS inspect permissions and pass the user's \`caller_roles\` (or a backend-minted \`rscope_\` token from \`POST /api/chat/api/v1/auth/scope-token\`) so restricted documents are never exposed to unauthorized roles.`,
     );
     consoles.push({
       module: 'AI Assistant Service',
       local_url: 'http://localhost:8080/api/chat/',
-      purpose: `Insert AI provider API keys (${bp.chatbot.llm_providers.join(', ')}) and upload knowledge base documents.`,
+      purpose: `Insert AI provider API keys (${bp.chatbot.llm_providers.join(', ')}), manage document permissions (allowed_roles), and configure RBAC role policies.`,
     });
   }
   if (bp.search.enabled) {
