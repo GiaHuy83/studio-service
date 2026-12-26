@@ -18,6 +18,7 @@ import { GoFiberGenerator } from './generators/goFiber.js';
 import type { BackendGenerator, GeneratedFile } from './generators/types.js';
 import { TypeScriptNodeGenerator } from './generators/typescriptNode.js';
 import { scanExportFiles } from './secretScrubber.js';
+import { generateSetupWizardFrontendTsx } from './setupWizardGenerator.js';
 
 export interface ExportRequest {
   projectId: string;
@@ -136,6 +137,12 @@ export class ExportOrchestrator {
         content: `export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api/app';\nexport const API_GATEWAY_URL = import.meta.env.VITE_API_GATEWAY_URL || 'http://localhost:8080';\n\nexport async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {\n  const res = await fetch(\`\${API_BASE_URL}\${path}\`, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) } });\n  if (!res.ok) throw new Error(\`HTTP \${res.status}\`);\n  return res.json() as Promise<T>;\n}\n`,
       });
     }
+    if (!addedPaths.has('frontend/src/pages/SetupWizard.tsx')) {
+      archiveFiles.push({
+        path: 'frontend/src/pages/SetupWizard.tsx',
+        content: generateSetupWizardFrontendTsx(manifest, locale),
+      });
+    }
     if (!wsFiles.some((f) => f.path === '/package.json')) {
       archiveFiles.push({
         path: 'frontend/package.json',
@@ -188,7 +195,7 @@ export class ExportOrchestrator {
         : '';
     archiveFiles.push({
       path: 'SETUP_CHECKLIST.md',
-      content: `# ${dict.checklistTitle}\n\n- [ ] ${dict.checklistSecrets}\n- [ ] ${dict.checklistWebhooks}\n- [ ] ${dict.checklistCors}\n${consolesSection}`,
+      content: `# ${dict.checklistTitle}\n\n- [ ] ${dict.checklistSecrets}\n- [ ] ${dict.checklistWebhooks}\n- [ ] ${dict.checklistCors}\n- [ ] ${locale === 'vi' ? 'Mở trang First-Run Setup Wizard (`frontend/src/pages/SetupWizard.tsx` → `/api/setup/status`) để kiểm tra kết nối DB/Gateway, tick chọn bảng & cột đồng bộ RAG và xuất bản sao CSV lên R2.' : 'Open the First-Run Setup Wizard (`frontend/src/pages/SetupWizard.tsx` → `/api/setup/status`) to test DB/Gateway connections, toggle database tables/columns for AI RAG sync, and trigger R2 CSV snapshots.'}\n${consolesSection}`,
     });
 
     return { archiveFiles, projectSlug: manifest.projectSlug };

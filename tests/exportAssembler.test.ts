@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { generateComposeBundle } from '../src/modules/export/composeGenerator.js';
+import { TypeScriptNodeGenerator } from '../src/modules/export/generators/typescriptNode.js';
+import {
+  buildDefaultRagSyncRules,
+  generateSetupWizardFrontendTsx,
+} from '../src/modules/export/setupWizardGenerator.js';
 import { createTestHarness } from './testHelpers.js';
 
 const PROJECT_ID = '77777777-7777-7777-7777-777777777777';
@@ -83,5 +88,60 @@ describe('Dynamic docker-compose.yml & Multi-Language Export Assembler', () => {
     }
 
     expect(tracker.uploadedFiles).toHaveLength(3);
+  });
+
+  it('generates First-Run Setup Wizard, Row-to-RAG Sync hooks, and R2 CSV Snapshot while excluding PII columns', () => {
+    const schemas = [
+      {
+        id: 'schema-1',
+        project_id: PROJECT_ID,
+        collection_name: 'products',
+        display_name: 'Products',
+        fields_json: [
+          { name: 'name', type: 'string' as const, required: true },
+          { name: 'price', type: 'number' as const, required: true },
+          { name: 'supplier_phone', type: 'string' as const, required: false },
+          { name: 'internal_secret_token', type: 'string' as const, required: false },
+        ],
+        searchable_fields: ['name'],
+        filterable_fields: ['price'],
+        sortable_fields: ['price'],
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+    ];
+
+    const rules = buildDefaultRagSyncRules(schemas);
+    expect(rules.products.enabled).toBe(true);
+    expect(rules.products.fields).toEqual(['name', 'price']);
+    expect(rules.products.fields).not.toContain('supplier_phone');
+    expect(rules.products.fields).not.toContain('internal_secret_token');
+
+    const manifest = {
+      projectId: PROJECT_ID,
+      projectSlug: 'my-store',
+      projectName: 'My Store',
+      enabledModules: [
+        { name: 'ai-chatbot', enabled: true, basePath: '/api/chat', summary: 'RAG', endpoints: [] },
+        { name: 'file', enabled: true, basePath: '/api/files', summary: 'Files', endpoints: [] },
+      ],
+      nonSensitiveConfig: {},
+    };
+
+    const gen = new TypeScriptNodeGenerator();
+    const files = gen.generate({ manifest, schemas, seedRecords: {}, includeSeedSql: false });
+    const byPath = new Map(files.map((f) => [f.path, f.content]));
+
+    expect(byPath.get('backend/migrations/003_setup_rag_sync.sql')).toContain('app_setup_config');
+    expect(byPath.get('backend/src/setupAndRagSync.ts')).toContain('/api/setup/sync-now');
+    expect(byPath.get('backend/src/setupAndRagSync.ts')).toContain('/api/setup/snapshot-r2');
+    expect(byPath.get('backend/src/setupAndRagSync.ts')).toContain('upsert_by_source: true');
+    expect(byPath.get('backend/src/index.ts')).toContain('registerSetupRoutes(app, pool)');
+    expect(byPath.get('backend/src/index.ts')).toContain("syncRowToRag(pool, 'products'");
+    expect(byPath.get('backend/src/index.ts')).toContain("deleteRowFromRag(pool, 'products'");
+
+    const wizardVi = generateSetupWizardFrontendTsx(manifest, 'vi');
+    expect(wizardVi).toContain('THIẾT LẬP HỆ THỐNG LẦN ĐẦU');
+    expect(wizardVi).toContain('/api/setup/snapshot-r2');
   });
 });
