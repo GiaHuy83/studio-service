@@ -91,7 +91,13 @@ export interface StudioStore {
   createPaywallOrder(order: Omit<PaywallOrder, 'id' | 'created_at' | 'updated_at'>): Promise<PaywallOrder>;
   getPaywallOrderByIdempotencyKey(key: string): Promise<PaywallOrder | null>;
   getPaywallOrderByGatewayPaymentId(gatewayPaymentId: string): Promise<PaywallOrder | null>;
-  updatePaywallOrderStatus(orderId: string, status: PaywallOrder['status'], gatewayPaymentId?: string, checkoutUrl?: string): Promise<PaywallOrder | null>;
+  updatePaywallOrderStatus(
+    orderId: string,
+    status: PaywallOrder['status'],
+    gatewayPaymentId?: string,
+    checkoutUrl?: string,
+    metadataPatch?: Record<string, unknown>,
+  ): Promise<PaywallOrder | null>;
 
   // Export Jobs & Audit Logs
   createExportJob(job: Omit<ExportJob, 'id' | 'created_at' | 'completed_at'>): Promise<ExportJob>;
@@ -581,12 +587,19 @@ export class MemoryStudioStore implements StudioStore {
     return null;
   }
 
-  async updatePaywallOrderStatus(orderId: string, status: PaywallOrder['status'], gatewayPaymentId?: string, checkoutUrl?: string) {
+  async updatePaywallOrderStatus(
+    orderId: string,
+    status: PaywallOrder['status'],
+    gatewayPaymentId?: string,
+    checkoutUrl?: string,
+    metadataPatch?: Record<string, unknown>,
+  ) {
     const o = this.orders.get(orderId);
     if (!o) return null;
     o.status = status;
     if (gatewayPaymentId) o.gateway_payment_id = gatewayPaymentId;
     if (checkoutUrl) o.checkout_url = checkoutUrl;
+    if (metadataPatch) o.metadata = { ...(o.metadata ?? {}), ...metadataPatch };
     o.updated_at = new Date().toISOString();
     return { ...o };
   }
@@ -1134,15 +1147,22 @@ export class PostgresStudioStore implements StudioStore {
     return res.rows[0] ?? null;
   }
 
-  async updatePaywallOrderStatus(orderId: string, status: PaywallOrder['status'], gatewayPaymentId?: string, checkoutUrl?: string) {
+  async updatePaywallOrderStatus(
+    orderId: string,
+    status: PaywallOrder['status'],
+    gatewayPaymentId?: string,
+    checkoutUrl?: string,
+    metadataPatch?: Record<string, unknown>,
+  ) {
     const res = await this.pool.query<PaywallOrder>(
       `UPDATE ${this.t('paywall_orders')}
        SET status = $1,
            gateway_payment_id = COALESCE($2, gateway_payment_id),
            checkout_url = COALESCE($3, checkout_url),
+           metadata = CASE WHEN $5::jsonb IS NULL THEN metadata ELSE COALESCE(metadata, '{}'::jsonb) || $5::jsonb END,
            updated_at = NOW()
        WHERE id = $4 RETURNING *`,
-      [status, gatewayPaymentId ?? null, checkoutUrl ?? null, orderId],
+      [status, gatewayPaymentId ?? null, checkoutUrl ?? null, orderId, metadataPatch ? JSON.stringify(metadataPatch) : null],
     );
     return res.rows[0] ?? null;
   }

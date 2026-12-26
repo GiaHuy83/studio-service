@@ -54,7 +54,14 @@ export function makeTestEnv(overrides: Partial<Env> = {}): Env {
 
 export interface FakeGatewayTracker {
   checkoutApiKeyUsed: string | null;
-  uploadedFiles: Array<{ filename: string; size: number }>;
+  uploadedFiles: Array<{ filename: string; size: number; mimeType?: string }>;
+  sentNotifications: Array<{
+    idempotencyKey: string;
+    recipient: string;
+    subject: string;
+    body: string;
+    metadata?: Record<string, string>;
+  }>;
 }
 
 export function createFakeGatewayClient(
@@ -64,6 +71,7 @@ export function createFakeGatewayClient(
   const tracker: FakeGatewayTracker = {
     checkoutApiKeyUsed: null,
     uploadedFiles: [],
+    sentNotifications: [],
   };
 
   const client: ApiGatewayClient = {
@@ -129,13 +137,30 @@ export function createFakeGatewayClient(
       },
     },
     platformFiles: {
+      async uploadFile(filename: string, buffer: Buffer, mimeType: string) {
+        tracker.uploadedFiles.push({ filename, size: buffer.length, mimeType });
+        const fileId = `file_${crypto.randomBytes(4).toString('hex')}`;
+        return { fileId, downloadUrl: `https://files.example.test/download/${fileId}?expires=900` };
+      },
       async uploadExportArchive(filename: string, buffer: Buffer) {
-        tracker.uploadedFiles.push({ filename, size: buffer.length });
+        tracker.uploadedFiles.push({ filename, size: buffer.length, mimeType: 'application/zip' });
         const fileId = `file_${crypto.randomBytes(4).toString('hex')}`;
         return { fileId, downloadUrl: `https://files.example.test/download/${fileId}?expires=900` };
       },
       async getDownloadUrl(fileId: string) {
         return `https://files.example.test/download/${fileId}?expires=900`;
+      },
+    },
+    platformNotification: {
+      async sendEmail(req) {
+        tracker.sentNotifications.push({
+          idempotencyKey: req.idempotencyKey,
+          recipient: req.recipient,
+          subject: req.subject,
+          body: req.body,
+          metadata: req.metadata,
+        });
+        return { notificationId: `notif_${crypto.randomBytes(4).toString('hex')}`, status: 'SENT' };
       },
     },
     async warmupProjectServices() {

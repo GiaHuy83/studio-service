@@ -7,6 +7,7 @@ import type { PaywallOrder } from '../../db/types.js';
 import { requireProjectOwner, type StudioAuthEnv } from '../../middleware/auth.js';
 import type { SseHub } from '../../realtime/sseHub.js';
 import type { ExportOrchestrator } from './exportOrchestrator.js';
+import { issueAndEmailInvoice } from './invoiceService.js';
 
 export interface PaywallRouterDeps {
   env: Env;
@@ -84,7 +85,11 @@ export function createPaywallRouter(deps: PaywallRouterDeps): Hono<StudioAuthEnv
       currency: env.EXPORT_CURRENCY,
       status: 'PENDING',
       checkout_url: '',
-      metadata: { project_id: projectId, user_id: session.userId },
+      metadata: {
+        project_id: projectId,
+        user_id: session.userId,
+        ...(session.email ? { user_email: session.email } : {}),
+      },
     });
 
     let checkout;
@@ -177,7 +182,16 @@ export function createPaywallRouter(deps: PaywallRouterDeps): Hono<StudioAuthEnv
         action: 'export.unlocked',
         details: { order_id: order.id, gateway_payment_id: evt.payment_id, amount: order.amount, currency: order.currency },
       });
-      sseHub.emit(order.project_id, 'export_unlocked', { order_id: order.id });
+
+      const invoice = await issueAndEmailInvoice({ store, gatewayClient }, order, evt.payment_id);
+
+      sseHub.emit(order.project_id, 'export_unlocked', {
+        order_id: order.id,
+        invoice_number: invoice.invoiceNumber,
+        invoice_file_id: invoice.invoiceFileId,
+        invoice_url: invoice.invoiceUrl,
+        invoice_emailed: invoice.emailSent,
+      });
     }
 
     return c.json({ received: true, order_id: order.id, status: evt.status });

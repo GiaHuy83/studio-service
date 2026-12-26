@@ -62,8 +62,19 @@ export interface ApiGatewayClient {
     verifyWebhookSignature(signatureHeader: string, rawBody: Buffer): boolean;
   };
   platformFiles: {
+    uploadFile(fileName: string, buffer: Buffer, mimeType: string): Promise<{ fileId: string; downloadUrl: string }>;
     uploadExportArchive(fileName: string, zipBuffer: Buffer): Promise<{ fileId: string; downloadUrl: string }>;
     getDownloadUrl(fileId: string): Promise<string>;
+  };
+  platformNotification: {
+    sendEmail(req: {
+      idempotencyKey: string;
+      recipient: string;
+      subject: string;
+      body: string;
+      format?: 'html' | 'markdown' | 'text';
+      metadata?: Record<string, string>;
+    }): Promise<{ notificationId?: string; status?: string }>;
   };
   warmupProjectServices(projectId: string): Promise<{ warmed: boolean; cached: boolean }>;
 }
@@ -412,7 +423,11 @@ export class HttpApiGatewayClient implements ApiGatewayClient {
   };
 
   platformFiles = {
-    uploadExportArchive: async (fileName: string, zipBuffer: Buffer): Promise<{ fileId: string; downloadUrl: string }> => {
+    uploadFile: async (
+      fileName: string,
+      buffer: Buffer,
+      mimeType: string,
+    ): Promise<{ fileId: string; downloadUrl: string }> => {
       // Presign -> PUT -> Confirm via File Service behind API_GATEWAY_BASE_URL using PLATFORM_API_GATEWAY_KEY
       const presignRes = await this.fetchWithRetry(
         `/api/files/api/v1/files/presign-upload`,
@@ -423,10 +438,10 @@ export class HttpApiGatewayClient implements ApiGatewayClient {
             'X-API-Key': this.env.PLATFORM_API_GATEWAY_KEY,
           },
           body: JSON.stringify({
-            tenant: this.env.PLATFORM_DEFAULT_FILE_BUCKET,
+            tenant_id: this.env.PLATFORM_DEFAULT_FILE_BUCKET,
             filename: fileName,
-            mime_type: 'application/zip',
-            size_bytes: zipBuffer.byteLength,
+            mime_type: mimeType,
+            size_bytes: buffer.byteLength,
             visibility: 'PRIVATE',
           }),
         },
@@ -438,8 +453,8 @@ export class HttpApiGatewayClient implements ApiGatewayClient {
       const presign = (await presignRes.json()) as { file_id: string; upload_url: string };
       const putRes = await fetch(presign.upload_url, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/zip' },
-        body: new Uint8Array(zipBuffer),
+        headers: { 'Content-Type': mimeType },
+        body: new Uint8Array(buffer),
       });
       if (!putRes.ok) {
         throw new Error(`Platform File Service direct upload failed: HTTP ${putRes.status}`);
@@ -456,6 +471,10 @@ export class HttpApiGatewayClient implements ApiGatewayClient {
       return { fileId: presign.file_id, downloadUrl };
     },
 
+    uploadExportArchive: async (fileName: string, zipBuffer: Buffer): Promise<{ fileId: string; downloadUrl: string }> => {
+      return this.platformFiles.uploadFile(fileName, zipBuffer, 'application/zip');
+    },
+
     getDownloadUrl: async (fileId: string): Promise<string> => {
       const res = await this.fetchWithRetry(
         `/api/files/api/v1/files/${encodeURIComponent(fileId)}/url?ttl=${this.env.EXPORT_ZIP_PRESIGN_TTL_SECONDS}`,
@@ -470,6 +489,44 @@ export class HttpApiGatewayClient implements ApiGatewayClient {
       }
       const data = (await res.json()) as { url: string };
       return data.url;
+    },
+  };
+
+  platformNotification = {
+    sendEmail: async (req: {
+      idempotencyKey: string;
+      recipient: string;
+      subject: string;
+      body: string;
+      format?: 'html' | 'markdown' | 'text';
+      metadata?: Record<string, string>;
+    }): Promise<{ notificationId?: string; status?: string }> => {
+      const res = await this.fetchWithRetry(
+        `/api/notifications/api/v1/notifications`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-API-Key': this.env.PLATFORM_API_GATEWAY_KEY,
+            'Idempotency-Key': req.idempotencyKey,
+          },
+          body: JSON.stringify({
+            channel: 'EMAIL',
+            recipient: req.recipient,
+            subject: req.subject,
+            body: req.body,
+            format: req.format ?? 'html',
+            metadata: req.metadata,
+          }),
+        },
+        true,
+      );
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Platform Notification Service failed: HTTP ${res.status} ${text}`);
+      }
+      const data = (await res.json()) as { id?: string; status?: string };
+      return { notificationId: data.id, status: data.status };
     },
   };
 

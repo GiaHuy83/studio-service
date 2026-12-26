@@ -55,7 +55,7 @@ describe('Paywall Guard, Idempotent HMAC Webhook & Tenant Credential Isolation',
     });
     expect(badSigRes.status).toBe(401);
 
-    // 4. Valid HMAC transitions PENDING -> SUCCEEDED and unlocks export
+    // 4. Valid HMAC transitions PENDING -> SUCCEEDED, unlocks export, uploads invoice to File Service & emails via Notification Service
     const goodSig = signWebhook(rawSuccess, env.PLATFORM_PAYMENT_WEBHOOK_SECRET);
     const okRes = await app.request('/api/v1/webhooks/platform-payment', {
       method: 'POST',
@@ -66,7 +66,19 @@ describe('Paywall Guard, Idempotent HMAC Webhook & Tenant Credential Isolation',
     const ent = await store.getOrCreateEntitlement(PROJECT_ID, 'user-owner-001');
     expect(ent.export_unlocked).toBe(true);
 
-    // 5. Idempotent replay of SUCCEEDED returns 200 idempotent: true
+    // Verify invoice uploaded to File Service
+    expect(tracker.uploadedFiles).toHaveLength(1);
+    expect(tracker.uploadedFiles[0].filename).toMatch(/^inv-\d{8}-[a-f0-9]{8}\.html$/);
+    expect(tracker.uploadedFiles[0].mimeType).toContain('text/html');
+
+    // Verify invoice email dispatched via Notification Service with deterministic Idempotency-Key
+    expect(tracker.sentNotifications).toHaveLength(1);
+    expect(tracker.sentNotifications[0].recipient).toBe('owner@example.com');
+    expect(tracker.sentNotifications[0].idempotencyKey).toMatch(/^invoice:/);
+    expect(tracker.sentNotifications[0].body).toContain('https://files.example.test/download/');
+    expect(tracker.sentNotifications[0].body).toContain('190.000 VND');
+
+    // 5. Idempotent replay of SUCCEEDED returns 200 idempotent: true without duplicating invoice or email
     const replayRes = await app.request('/api/v1/webhooks/platform-payment', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Payment-Signature': goodSig },
@@ -74,6 +86,8 @@ describe('Paywall Guard, Idempotent HMAC Webhook & Tenant Credential Isolation',
     });
     expect(replayRes.status).toBe(200);
     expect(((await replayRes.json()) as { idempotent: boolean }).idempotent).toBe(true);
+    expect(tracker.uploadedFiles).toHaveLength(1);
+    expect(tracker.sentNotifications).toHaveLength(1);
 
     // 6. Out-of-order SUCCEEDED -> FAILED MUST be rejected (409)
     const rawFailed = JSON.stringify({ payment_id: chkBody.gateway_payment_id, status: 'FAILED' });
